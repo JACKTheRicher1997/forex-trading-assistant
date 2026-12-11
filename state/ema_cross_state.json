@@ -4,30 +4,6 @@
     "XAUUSDM::M5": {
       "alerted": [
         {
-          "candle_time": "2026-12-07T09:30:00+00:00",
-          "signal": "CROSS_UP"
-        },
-        {
-          "candle_time": "2026-12-07T09:50:00+00:00",
-          "signal": "CROSS_DOWN"
-        },
-        {
-          "candle_time": "2026-12-07T10:15:00+00:00",
-          "signal": "CROSS_UP"
-        },
-        {
-          "candle_time": "2026-12-07T10:30:00+00:00",
-          "signal": "CROSS_DOWN"
-        },
-        {
-          "candle_time": "2026-12-07T20:55:00+00:00",
-          "signal": "CROSS_UP"
-        },
-        {
-          "candle_time": "2026-12-08T12:45:00+00:00",
-          "signal": "CROSS_DOWN"
-        },
-        {
           "candle_time": "2026-12-09T04:25:00+00:00",
           "signal": "CROSS_UP"
         },
@@ -50,13 +26,17 @@
         {
           "candle_time": "2026-12-10T02:20:00+00:00",
           "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-11T08:50:00+00:00",
+          "signal": "CROSS_UP"
         }
       ],
       "last_cross": {
-        "candle_time": "2026-12-10T02:20:00+00:00",
-        "signal": "CROSS_DOWN"
+        "candle_time": "2026-12-11T08:50:00+00:00",
+        "signal": "CROSS_UP"
       },
-      "updated_at": "2026-12-10T07:57:46.491568+00:00"
+      "updated_at": "2026-12-11T16:32:19.406431+00:00"
     }
   }
 }
