@@ -4,10 +4,6 @@
     "XAUUSDM::M5": {
       "alerted": [
         {
-          "candle_time": "2026-12-15T02:55:00+00:00",
-          "signal": "CROSS_UP"
-        },
-        {
           "candle_time": "2026-12-15T14:45:00+00:00",
           "signal": "CROSS_DOWN"
         },
@@ -46,13 +42,17 @@
         {
           "candle_time": "2026-12-17T16:30:00+00:00",
           "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-18T03:20:00+00:00",
+          "signal": "CROSS_DOWN"
         }
       ],
       "last_cross": {
-        "candle_time": "2026-12-17T16:30:00+00:00",
-        "signal": "CROSS_UP"
+        "candle_time": "2026-12-18T03:20:00+00:00",
+        "signal": "CROSS_DOWN"
       },
-      "updated_at": "2026-12-17T18:10:15.297209+00:00"
+      "updated_at": "2026-12-18T06:54:58.232942+00:00"
     }
   }
 }
