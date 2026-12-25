@@ -26,13 +26,17 @@
         {
           "candle_time": "2026-12-24T16:15:00+00:00",
           "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-25T00:40:00+00:00",
+          "signal": "CROSS_UP"
         }
       ],
       "last_cross": {
-        "candle_time": "2026-12-24T16:15:00+00:00",
-        "signal": "CROSS_DOWN"
+        "candle_time": "2026-12-25T00:40:00+00:00",
+        "signal": "CROSS_UP"
       },
-      "updated_at": "2026-12-24T20:48:26.155097+00:00"
+      "updated_at": "2026-12-25T00:54:25.368141+00:00"
     }
   }
 }
