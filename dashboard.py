@@ -2,9 +2,9 @@
 Trading Assistant & Alert System - Web Dashboard
 สร้างด้วย Streamlit และ Plotly ในธีม Dark Mode ที่ทันสมัย สวยงาม อ่านง่าย และ Responsive
 ประกอบด้วย:
-1. การแสดงสถานะอินดิเคเตอร์ EMA 50 & EMA 150 พร้อม Gauge และ Trend Banner สวยงาม
-2. กราฟราคา Candlestick แบบ Interactive พร้อมเส้น EMA ทั้งสองเส้น
-3. ระบบรวบรวมข่าวแดงจาก ForexFactory: สรุปรายสัปดาห์, Day Selector, และ Monthly Calendar View
+1. กราฟราคา Candlestick แบบ Interactive พร้อมโครงสร้างราคา ZigZag, Fib และ VWAP
+2. ระบบรวบรวมข่าวแดงจาก ForexFactory: สรุปรายสัปดาห์, Day Selector, และ Monthly Calendar View
+3. ปฏิทินวันเทรดและวันหยุดธนาคาร/ตลาดสหรัฐอเมริกา
 4. แผงควบคุมระบบแจ้งเตือน LINE แบบเรียลไทม์
 """
 
@@ -14,7 +14,6 @@ import html
 import json
 from pathlib import Path
 from typing import Optional
-from concurrent.futures import ThreadPoolExecutor
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
@@ -27,7 +26,7 @@ except ImportError:
     # Fallback ถ้า snapshot ยังไม่ทัน (โค้ดเก่าไม่มี factory) -> ใช้ PriceService เก่า
     from services.price_service import PriceService as create_price_service
     get_logger("Dashboard").warning("ไม่พบ create_price_service (โค้ดเก่า?) -> ใช้ PriceService แทน")
-from services.indicator_service import IndicatorService, TrendState, CrossSignal
+from services.indicator_service import IndicatorService
 from services.news_service import ForexFactoryNewsService, ForexNewsItem
 from services.notifier import NotificationService
 from services.market_calendar_service import MarketCalendarService
@@ -62,15 +61,11 @@ def _st_secret(key: str, default: str = ""):
     return default
 
 
-def _switch_timeframe(tf: str) -> None:
-    """Callback เมื่อกดปุ่ม MTF: ตั้งค่า selectbox 'กรอบเวลา (Timeframe)' ก่อน rerun"""
-    st.session_state["select_tf"] = tf
-
 # ==========================================
 # 1. Page Configuration & Custom Dark CSS
 # ==========================================
 st.set_page_config(
-    page_title="Forex Trading Assistant | EMA & Red News Alert",
+    page_title="Forex Trading Assistant | Red News & Market Calendar",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -253,7 +248,7 @@ def cached_rates(symbol: str, timeframe_str: str, count: int) -> object:
 def drop_last_open_candle(df) -> object:
     """
     ตัดแท่งเทียนที่ยังไม่ปิด (กำลังก่อตัว) ออกหนึ่งแท่งสุดท้ายก่อนนำมาวิเคราะห์
-    เพื่อให้เลข EMA Distance / ราคาที่แสดงคงที่ ณ ระหว่างที่แท่งยังไม่ปิด
+    เพื่อให้ราคาและอินดิเคเตอร์ที่แสดงคงที่ ณ ระหว่างที่แท่งยังไม่ปิด
     (กดรีเฟรช หรือกดปุ่มในหน้าเว็บหลายครั้ง เลขจะไม่สั่น/เพี้ยนตามราคาระหว่างแท่ง)
     """
     if df is not None and len(df) > 2:
@@ -264,7 +259,7 @@ def drop_last_open_candle(df) -> object:
 def seconds_to_next_candle(tf: str) -> int:
     """
     คำนวณจำนวนวินาทีที่เหลือจนถึงแท่งเทียนแท่งถัดไปจะปิด
-    เพื่อให้เว็บรีเฟรซพอดีตอนแท่งปิด -> ค่า EMA Distance ตรงกับข้อมูลจริงล่าสุดเสมอ
+    เพื่อให้เว็บรีเฟรซพอดีตอนแท่งปิด -> ค่าข้อมูลตรงกับแท่งล่าสุดที่ปิดแล้วเสมอ
     เผื่อเวลา +5 วินาทีให้ Yahoo Finance อัปเดตแท่งใหม่แล้วค่อย rerun
     """
     now = datetime.datetime.now()
@@ -361,64 +356,6 @@ def _resolve_app_tz():
         return ZoneInfo(tz_name), tz_name
     except Exception:
         return datetime.timezone(datetime.timedelta(hours=7)), "Asia/Bangkok"
-
-
-def _load_cross_state_cache() -> dict:
-    """โหลดฐานข้อมูลสัญญาณ EMA Cross (state/ema_cross_state.json) ที่ bot สะสมไว้ข้าม run"""
-    try:
-        _p = Path(__file__).resolve().parent / "state" / "ema_cross_state.json"
-        if _p.exists():
-            with open(_p, "r", encoding="utf-8") as _f:
-                _data = json.load(_f)
-            _entries = _data.get("entries")
-            if isinstance(_entries, dict):
-                return _entries
-    except Exception:
-        pass
-    return {}
-
-
-def _last_cross_from_state(symbol: str, timeframe: str):
-    """
-    ค้นหา EMA Cross "ครั้งล่าสุด" ของ symbol::timeframe จากฐานข้อมูลสัญญาณ
-    (มีประโยชน์เมื่อไม่มี Cross อยู่ในช่วงข้อมูลที่โหลดมาเพราะเก่าเกินขอบข้อมูล)
-    """
-    entries = _load_cross_state_cache()
-    if not entries:
-        return None
-    record = entries.get(f"{symbol}::{timeframe}")
-    if record is None:
-        sym_up = symbol.upper()
-        for k, v in entries.items():
-            parts = str(k).split("::", 1)
-            if len(parts) == 2 and parts[1] == timeframe and parts[0].upper() == sym_up:
-                record = v
-                break
-    if not isinstance(record, dict):
-        return None
-    # ลำดับการอ่าน: last_cross (เข็มถาวรที่ bot สะสมไว้ทุกไทม์เฟรม) -> alerted[-1] (24 ชม. ล่าสุด)
-    last_cross = record.get("last_cross")
-    if isinstance(last_cross, dict) and last_cross.get("candle_time"):
-        return last_cross
-    alerted = record.get("alerted")
-    if isinstance(alerted, list) and alerted:
-        last = alerted[-1]
-        if isinstance(last, dict) and last.get("candle_time"):
-            return last
-    if record.get("candle_time"):
-        return {"candle_time": record["candle_time"], "signal": record.get("signal", "")}
-    return None
-
-
-def _state_candle_to_naive_utc(ts):
-    """แปลง timestamp จากไฟล์ state (ISO string) เป็น naive UTC สำหรับคำนวณระยะเวลา"""
-    if isinstance(ts, datetime.datetime):
-        return _candle_as_naive_utc(ts)
-    try:
-        dt = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    except Exception:
-        return None
-    return _candle_as_naive_utc(dt)
 
 
 def render_live_clock(symbol: str) -> None:
@@ -588,133 +525,6 @@ _NEWS_MEANING_TH = {
 }
 
 _TITLE_COLUMN_KEYS = ("ชื่อข่าว", "ชื่อข่าวเศรษฐกิจ", "ชื่อข่าว (ไทย)")
-
-
-def compute_trade_verdict(
-    mtf_results: dict,
-    selected_tf: str,
-    red_news_this_week: list,
-) -> dict:
-    """
-    คำนวณสรุปทิศทางเทรดรวม (Trade Verdict) จาก:
-    - MTF Trend: ถ่วงน้ำหนักตามกรอบเวลายิ่งใหญ่ยิ่งสำคัญ (M5=1 ... D1=5)
-    - ข่าวแดงที่กำลังจะออก (< 30 นาที) -> บังคับ NO TRADE
-    :return: dict สำหรับ render แผง verdict
-    """
-    weights = {"M5": 1, "M15": 2, "M30": 3, "H1": 4, "H4": 5, "D1": 6}
-    score, total_w = 0, 0
-    bull_frames, bear_frames, neutral_frames = [], [], []
-    per_tf = {}
-    for tf in ("M5", "M15", "M30", "H1", "H4", "D1"):
-        trend_str, _color = mtf_results.get(tf, ("NEUTRAL", "#94a3b8"))
-        w = weights.get(tf, 1)
-        if trend_str.startswith("BULLISH"):
-            per_tf[tf] = ("▲", "#10b981")
-            score += w
-            total_w += w
-            bull_frames.append(tf)
-        elif trend_str.startswith("BEARISH"):
-            per_tf[tf] = ("▼", "#ef4444")
-            score -= w
-            total_w += w
-            bear_frames.append(tf)
-        else:
-            per_tf[tf] = ("—", "#94a3b8")
-            neutral_frames.append(tf)
-
-    ratio = (score / total_w) if total_w else 0.0
-    confidence = int(abs(ratio) * 100)
-
-    # ข่าวแดงบนพื้น (ข้อมูลนี้)
-    upcoming = []
-    for n in red_news_this_week:
-        try:
-            now_bkk = datetime.datetime.now(n.date_local.tzinfo)
-        except Exception:
-            now_bkk = datetime.datetime.now()
-        secs = (n.date_local - now_bkk).total_seconds()
-        if 0 < secs <= 30 * 60:
-            upcoming.append(n)
-    upcoming = sorted(upcoming, key=lambda x: x.date_local)[:5]
-
-    if upcoming:
-        verdict = "NO TRADE"
-        icon = "⛔"
-        color = "#f59e0b"
-        note = (
-            "มีข่าวแดงกำลังจะออกในไม่ถึง 30 นาที — ราคามักวิ่งแรง/แกว่งทิศทางไม่แน่นอน "
-            "ควรหลีกเลี่ยงการเข้าตำแหน่งใหม่ รอผลประกาศและตลาดนิ่งลงก่อน"
-        )
-    elif ratio >= 0.25:
-        verdict = "BUY"
-        icon = "🟢"
-        color = "#10b981"
-        note = f"แนวโน้มน้ำหนักขาขึ้น ({len(bull_frames)} เฟรมเห็นพ้องขาขึ้น) — มองหาโอกาส Buy เมื่อราคาย่อตัว"
-    elif ratio <= -0.25:
-        verdict = "SELL"
-        icon = "🔴"
-        color = "#ef4444"
-        note = f"แนวโน้มน้ำหนักขาลง ({len(bear_frames)} เฟรมเห็นพ้องขาลง) — มองหาโอกาส Sell เมื่อราคาดีดตัวขึ้น"
-    else:
-        verdict = "NEUTRAL"
-        icon = "⚪"
-        color = "#94a3b8"
-        note = "สัญญาณหลายกรอบเวลาไม่ลงทางเดียวกัน — รอทิศทางชัดเจนก่อนเข้าออเดอร์"
-
-    return {
-        "verdict": verdict,
-        "icon": icon,
-        "color": color,
-        "confidence": confidence,
-        "note": note,
-        "per_tf": per_tf,
-        "bull_frames": bull_frames,
-        "bear_frames": bear_frames,
-        "neutral_frames": neutral_frames,
-        "upcoming": upcoming,
-        "selected_tf": selected_tf,
-    }
-
-
-def _verdict_panel_html(v: dict, countdown_fn) -> str:
-    """สร้าง HTML แผงสรุปทิศทางเทรดแบบเต็มความกว้าง"""
-    dots = " ".join(
-        f'<span style="margin:0 6px;"><b>{tf}</b> <span style="color:{color};font-weight:800;">{sym}</span></span>'
-        for tf, (sym, color) in v["per_tf"].items()
-    )
-    conf_color = v["color"] if v["confidence"] >= 50 else "#f59e0b"
-    news_block = ""
-    if v["upcoming"]:
-        lines = "".join(
-            f"• 🔴 {countdown_fn(n.date_local)} | [{n.country}] {n.title}<br/>"
-            for n in v["upcoming"]
-        )
-        news_block = (
-            f'<div style="margin-top:12px;padding:10px 14px;border-left:3px solid #ef4444;'
-            f'background:rgba(239,68,68,0.12);border-radius:6px;color:#fecaca;font-size:0.95rem;">'
-            f"<b>⏰ ข่าวแดงใกล้ถึงเวลา:</b><br/>{lines}</div>"
-        )
-    return f"""
-    <div style="background:rgba(15,23,42,0.9);border:1px solid {v['color']};border-radius:14px;
-                padding:18px 22px;margin:16px 0 6px 0;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-            <span style="font-size:1.3rem;font-weight:800;color:#f8fafc;">🎯 สรุปทิศทางเทรด (Trade Verdict)</span>
-            <span style="font-size:1.5rem;font-weight:800;color:{v['color']};">{v['icon']} {v['verdict']}</span>
-        </div>
-        <div style="margin-top:10px;">
-            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:6px;">
-                <span style="font-size:1.1rem;font-weight:700;color:#e2e8f0;">ความสอดคล้องของกรอบเวลา (Confidence)</span>
-                <span style="font-size:1.6rem;font-weight:800;color:{conf_color};">{v['confidence']}%</span>
-            </div>
-            <div style="height:12px;background:rgba(255,255,255,0.08);border-radius:6px;overflow:hidden;">
-                <div style="height:100%;width:{v['confidence']}%;background:{conf_color};border-radius:5px;"></div>
-            </div>
-        </div>
-        <div style="margin-top:12px;font-size:1.15rem;font-weight:700;color:#e2e8f0;letter-spacing:0.3px;">{dots}</div>
-        <div style="margin-top:12px;color:#f1f5f9;font-size:1.12rem;line-height:1.6;">💡 {v['note']}</div>
-        {news_block}
-    </div>
-    """
 
 
 def _news_title_html(title: str) -> str:
@@ -1194,7 +1004,7 @@ def _rsi_html(rsi_data: dict, timeframe_str: str) -> str:
         f'ตัวเลขคือสัดส่วนแรงซื้อต่อแรงขายเฉลี่ย 14 แท่งล่าสุด จึงบอก "โมเมนตัม" ไม่ใช่ทิศทางราคาโดยตรง</div>'
         f'</div>'
         f'<div style="margin-top:6px;color:#94a3b8;font-size:0.88rem;">'
-        f'*ใช้เป็นตัวช่วยยืนยันที่สองข้าง EMA — ไม่ควรใช้ตัดสินใจเดี่ยว ๆ</div>'
+        f'*ใช้เป็นตัวช่วยยืนยันร่วมกับโครงสร้างราคา — ไม่ควรใช้ตัดสินใจเดี่ยว ๆ</div>'
         f'</div>'
     )
 
@@ -1512,7 +1322,7 @@ def _reversal_panel_html(rev: dict, timeframe_str: str = "") -> str:
         f'</div>'
         f'{rows_html}'
         f'<div style="margin-top:8px;color:#94a3b8;font-size:0.9rem;line-height:1.5;">'
-        f'{"" if rev.get("ms_clear", True) else "<b style=color:#fbbf24;>⚠️ โครงสร้างราคายังไม่ยืนยันทิศทาง</b> — ทิศที่ใช้วิเคราะห์มาจาก ZigZag/EMA ควรตัดสินแบบระวัง<br/>"}'
+        f'{"" if rev.get("ms_clear", True) else "<b style=color:#fbbf24;>⚠️ โครงสร้างราคายังไม่ยืนยันทิศทาง</b> — ทิศที่ใช้วิเคราะห์มาจาก ZigZag ควรตัดสินแบบระวัง<br/>"}'
         f'*อ้างอิง OANDA tick volume ขนาด {timeframe_str} — เข้าตามเทรนเมื่อราคาย่อเข้าโซน + มีแรง'
         f'และแท่งยืนยันครบ</div>'
         f'</div>'
@@ -1522,7 +1332,7 @@ def _reversal_panel_html(rev: dict, timeframe_str: str = "") -> str:
 def _resolve_trend(ms: dict, zz: Optional[dict], df) -> tuple:
     """
     หาทิศทางที่ใช้วิเคราะห์ 'จุดกลับตัวตามเทรน'
-    ลำดับความเชื่อถือ: โครงสร้างราคา (MS) > สวิง ZigZag > EMA 50/150
+    ลำดับความเชื่อถือ: โครงสร้างราคา (MS) > สวิง ZigZag
     :return (trend, label, color, ms_clear)
       - ms_clear = True ถ้าโครงสร้างราคายืนยันทิศได้ชัดเจน
     """
@@ -1542,14 +1352,6 @@ def _resolve_trend(ms: dict, zz: Optional[dict], df) -> tuple:
             direction, basis = "UP", "จากสวิง ZigZag"
         elif a.get("kind") == "H" and b.get("kind") == "L":
             direction, basis = "DOWN", "จากสวิง ZigZag"
-    if direction is None or df is None:
-        try:
-            f = float(df["ema_fast"].iloc[-1])
-            s = float(df["ema_slow"].iloc[-1])
-            direction = "UP" if f > s else "DOWN"
-            basis = "จาก EMA 50/150"
-        except Exception:
-            direction, basis = None, ""
     if direction is None:
         return "UNKNOWN", "โครงสร้างไม่ชัด", "#94a3b8", False
     label = (
@@ -1837,16 +1639,6 @@ def _zigzag_panel_html(zz: dict, ms: dict, atr: Optional[float] = None, timefram
 # ==========================================
 # DXY (US Dollar Index) - ตัวขับเคลื่อนทองคำ/คู่เงินฝั่ง USD
 # ==========================================
-def _ema_last(values: list, period: int) -> float:
-    """คำนวณค่า EMA ล่าสุดแบบ ewm(adjust=False) เพื่อความเร็วและไม่ต้องพึ่ง pandas"""
-    if not values or period <= 0:
-        return 0.0
-    k = 2.0 / (period + 1.0)
-    ema = float(values[0])
-    for v in values[1:]:
-        ema = float(v) * k + ema * (1.0 - k)
-    return ema
-
 
 def _closes_by_time(df) -> dict:
     """แปลง DataFrame แท่งเทียนเป็น dict {time: close}"""
@@ -1911,17 +1703,16 @@ def compute_dxy_view(gold_df=None, timeframe_str: str = "H1", symbol: str = "XAU
     last, prev = closes[-1], closes[-2]
     change_pct = ((last - prev) / prev * 100.0) if prev else 0.0
 
-    fast = int(indicator_service.fast_period or 50)
-    slow = int(indicator_service.slow_period or 150)
+    fast, slow = 20, 50
     if len(closes) < slow + 2:
-        fast, slow = 20, 50
-    ema_fast = _ema_last(closes, fast)
-    ema_slow = _ema_last(closes, slow)
-    gap_pct = ((ema_fast - ema_slow) / ema_slow * 100.0) if ema_slow else 0.0
+        fast, slow = 10, 30
+    ma_fast = sum(closes[-fast:]) / fast
+    ma_slow = sum(closes[-slow:]) / slow
+    gap_pct = ((ma_fast - ma_slow) / ma_slow * 100.0) if ma_slow else 0.0
 
-    if last > ema_fast and ema_fast > ema_slow:
+    if last > ma_fast and ma_fast > ma_slow:
         trend, color, icon = "ดอลลาร์แข็ง (ขาขึ้น)", "#ef4444", "🔺"
-    elif last < ema_fast and ema_fast < ema_slow:
+    elif last < ma_fast and ma_fast < ma_slow:
         trend, color, icon = "ดอลลาร์อ่อน (ขาลง)", "#10b981", "🔻"
     else:
         trend, color, icon = "ดอลลาร์ทรงตัว (Sideway)", "#f59e0b", "➡️"
@@ -1953,8 +1744,6 @@ def compute_dxy_view(gold_df=None, timeframe_str: str = "H1", symbol: str = "XAU
     return {
         "price": last,
         "change_pct": change_pct,
-        "ema_fast": ema_fast,
-        "ema_slow": ema_slow,
         "gap_pct": gap_pct,
         "trend": trend,
         "color": color,
@@ -1962,8 +1751,6 @@ def compute_dxy_view(gold_df=None, timeframe_str: str = "H1", symbol: str = "XAU
         "impact": impact,
         "corr": corr,
         "timeframe": timeframe_str,
-        "fast": fast,
-        "slow": slow,
     }
 
 
@@ -1997,7 +1784,6 @@ def _dxy_panel_html(d: dict) -> str:
         f'<div style="display:flex;flex-wrap:wrap;gap:18px;margin-top:10px;">'
         f'<span style="color:#cbd5e1;font-size:0.95rem;">ค่าดัชนี: <b style="color:#f8fafc;">{d["price"]:,.3f}</b></span>'
         f'<span style="color:{chg_color};font-size:0.95rem;">แท่งล่าสุด: <b>{chg_txt}</b></span>'
-        f'<span style="color:#cbd5e1;font-size:0.95rem;">EMA{d["fast"]}/EMA{d["slow"]}: <b>{d["gap_pct"]:+.2f}%</b></span>'
         f'<span style="color:#cbd5e1;font-size:0.95rem;">สหสัมพันธ์กับ {d["timeframe"]}: <b style="color:{corr_color};">{corr_txt}</b></span>'
         f'</div>'
         f'<div style="margin-top:10px;color:#e2e8f0;font-size:0.95rem;">{d["impact"]}</div>'
@@ -2470,14 +2256,12 @@ def _market_calendar_grid_html(year: int, month: int) -> str:
 # ==========================================
 with st.sidebar:
     st.markdown("## ⚡ Forex Trading Assistant")
-    st.caption("ระบบวิเคราะห์ EMA Cross & แจ้งเตือนข่าวแดง ForexFactory")
+    st.caption("แจ้งเตือนข่าวแดง ForexFactory & ปฏิทินวันเทรดสหรัฐฯ")
     st.markdown("---")
 
-    # ดึงค่าเริ่มต้นคู่เงิน ไทม์เฟรม และ EMA จาก Streamlit Secrets (ปลอดภัยทุกเวอร์ชัน)
+    # ดึงค่าเริ่มต้นคู่เงินและไทม์เฟรมจาก Streamlit Secrets (ปลอดภัยทุกเวอร์ชัน)
     default_symbol = str(_st_secret("SYMBOL", "XAUUSDm"))
     default_tf = str(_st_secret("TIMEFRAME", "M5"))
-    default_ema_fast = int(_st_secret("EMA_FAST", 50))
-    default_ema_slow = int(_st_secret("EMA_SLOW", 150))
 
     # ตัวเลือกตั้งค่า Symbol & Timeframe (กำหนดให้ดึงค่าเริ่มต้นจาก Secrets)
     selected_symbol = st.selectbox(
@@ -2499,17 +2283,6 @@ with st.sidebar:
         index=tf_index,
         key="select_tf",
     )
-
-    st.markdown("---")
-    st.markdown("### ⚙️ การตั้งค่า EMA")
-    col_ema1, col_ema2 = st.columns(2)
-    with col_ema1:
-        fast_ema = st.number_input("EMA Fast", min_value=5, max_value=200, value=default_ema_fast)
-    with col_ema2:
-        slow_ema = st.number_input("EMA Slow", min_value=20, max_value=500, value=default_ema_slow)
-
-    indicator_service.fast_period = fast_ema
-    indicator_service.slow_period = slow_ema
 
     st.markdown("---")
     st.markdown("### 🎯 แจ้งเตือนราคาที่ฉันเลือก (Price Alert)")
@@ -2608,7 +2381,7 @@ with st.sidebar:
         wait_sec = seconds_to_next_candle(selected_tf)
         st.info(
             f"โหมด Auto-refresh เปิดใช้งาน — จะรีเฟรชหน้าอัตโนมัติทุก ~{wait_sec} วินาที "
-            f"(พอดีกับแท่ง {selected_tf} ปิด) ค่า EMA Distance จะตรงกับข้อมูลจริงเสมอ"
+            f"(พอดีกับแท่ง {selected_tf} ปิด) ข้อมูลราคาจะตรงกับแท่งล่าสุดที่ปิดแล้วเสมอ"
         )
         st.markdown(
             f'<meta http-equiv="refresh" content="{wait_sec}">',
@@ -2622,318 +2395,20 @@ st.markdown("# 🚀 Forex Trading Assistant & Live Alert System")
 render_live_clock(selected_symbol)
 
 # ดึงข้อมูลราคาจาก Yahoo Finance (ใช้ Cache เพื่อให้โหลดเร็วขึ้นเมื่อกลับมาดูซ้ำ)
-with st.spinner("กำลังดึงข้อมูลแท่งเทียนและคำนวณอินดิเคเตอร์..."):
+with st.spinner("กำลังดึงข้อมูลแท่งเทียน..."):
     df_rates = drop_last_open_candle(cached_rates(selected_symbol, selected_tf, 800))
 
-# คำนวณ EMA บนข้อมูลชุดเดียวกับที่ใช้วิเคราะห์ เพื่อให้ตัวเลขทุกจุด
-# (เกจ EMA Distance / metrics / กราฟแท่งเทียน) ตรงกันเสมอ ไม่เพี้ยน
-df_ema_full = indicator_service.calculate_ema(df_rates) if df_rates is not None and len(df_rates) > 0 else None
-
-signal_result = None
-if df_rates is not None and len(df_rates) > 0:
-    signal_result = indicator_service.analyze(df_rates, symbol=selected_symbol, timeframe=selected_tf)
-
-# ==========================================
-# 5. Section 1: สถานะอินดิเคเตอร์ & เกจวัด EMA (Responsive Layout)
-# ==========================================
-if signal_result:
-    # สรุปเวลาแท่งเทียนปิด (ICT) ที่เกิดการตัดกันล่าสุด + ระยะเวลาที่ต่อเนื่องมาแล้ว
-    # แสดงใต้แบนเนอร์เทรนเสมอ (ถ้าไม่พบ Cross จะแจ้งช่วงข้อมูลแทน ไม่ปล่อยว่าง)
-    cross_occur = ""
-    if signal_result.cross_signal == CrossSignal.CROSS_UP:
-        _dur = _fmt_duration(datetime.datetime.utcnow() - _candle_as_naive_utc(signal_result.candle_time))
-        if signal_result.is_bullish:
-            _extra = f" — ต่อเนื่องมาแล้ว {_dur}"
-        else:
-            _extra = " — แต่เทรนปัจจุบันหันกลับแล้ว (รอ Cross ใหม่บนแท่งที่ปิด)"
-        cross_occur = (
-            f"🚀 เกิดการตัดขึ้น (CROSS UP) ในแท่งเทียนที่ปิด เวลา "
-            f"<b>{signal_result._format_candle_time_thai()}</b>{_extra}"
-        )
-    elif signal_result.cross_signal == CrossSignal.CROSS_DOWN:
-        _dur = _fmt_duration(datetime.datetime.utcnow() - _candle_as_naive_utc(signal_result.candle_time))
-        if signal_result.is_bearish:
-            _extra = f" — ต่อเนื่องมาแล้ว {_dur}"
-        else:
-            _extra = " — แต่เทรนปัจจุบันหันกลับแล้ว (รอ Cross ใหม่บนแท่งที่ปิด)"
-        cross_occur = (
-            f"🔻 เกิดการตัดลง (CROSS DOWN) ในแท่งเทียนที่ปิด เวลา "
-            f"<b>{signal_result._format_candle_time_thai()}</b>{_extra}"
-        )
-    else:
-        # ไม่พบ Cross ในช่วงข้อมูลที่โหลดมา -> ไม่ปล่อยว่าง ให้แจ้งช่วงข้อมูลแทน
-        # (มักเกิดเพราะ Cross เก่าเกินขอบข้อมูล หรือเพิ่งตัดบนแท่งที่ยังไม่ปิด)
-        _n_bars = len(df_rates) if df_rates is not None else 0
-        _start_str = _fmt_ts_bangkok(df_rates["time"].iloc[0]) if (df_rates is not None and len(df_rates) > 0) else "-"
-        _last_cross = _last_cross_from_state(selected_symbol, selected_tf)
-        if _last_cross:
-            _lc_naive = _state_candle_to_naive_utc(_last_cross["candle_time"])
-            _lc_sig = str(_last_cross.get("signal", "")).upper()
-            if _lc_sig == "CROSS_UP":
-                _lc_mark = "🚀 CROSS UP (ตัดขึ้น)"
-            elif _lc_sig == "CROSS_DOWN":
-                _lc_mark = "🔻 CROSS DOWN (ตัดลง)"
-            else:
-                _lc_mark = "EMA Cross"
-            if _lc_naive is not None:
-                _lc_dur = _fmt_duration(datetime.datetime.utcnow() - _lc_naive)
-                cross_occur = (
-                    f"ℹ️ ในข้อมูล {_n_bars} แท่งล่าสุด (เริ่ม {_start_str}) ไม่พบการตัดกัน (CROSS) — "
-                    f"แต่ Cross ครั้งล่าสุดเป็นดังนี้<br>"
-                    f"📌 <b>EMA Cross ครั้งล่าสุด:</b> {_lc_mark} เวลา "
-                    f"<b>{_fmt_ts_bangkok(_lc_naive)}</b> (ผ่านมาแล้ว {_lc_dur})"
-                )
-            else:
-                cross_occur = (
-                    f"ℹ️ ยังไม่พบการตัดกัน (CROSS) ในข้อมูล {_n_bars} แท่งล่าสุด "
-                    f"(ช่วงข้อมูลเริ่ม {_start_str}) — แนวโน้มนี้ต่อเนื่องมาก่อนหน้าข้อมูลที่แสดง หรือกำลังตัดกันบนแท่งที่ยังไม่ปิด"
-                )
-        else:
-            cross_occur = (
-                f"ℹ️ ยังไม่พบการตัดกัน (CROSS) ในข้อมูล {_n_bars} แท่งล่าสุด "
-                f"(ช่วงข้อมูลเริ่ม {_start_str}) — แนวโน้มนี้ต่อเนื่องมาก่อนหน้าข้อมูลที่แสดง หรือกำลังตัดกันบนแท่งที่ยังไม่ปิด"
-            )
-
-    # Banner แสดงเทรนแบบเต็มความกว้างหน้าจอ
-    if signal_result.is_bullish:
-        st.markdown(
-            f"""
-            <div class="trend-bullish">
-                <h2 style="color: #10b981; margin:0; font-size: 1.8rem;">🟢 CURRENT TREND: BULLISH</h2>
-                <p style="margin: 5px 0 0 0; color: #a7f3d0; font-size: 1.1rem; font-weight: 500;">
-                    ⏱️ Timeframe: {selected_tf} | EMA 50 อยู่เหนือ EMA 150 (โมเมนตัมขาขึ้น)
-                </p>
-                {('<p style="margin: 8px 0 0 0; color: #6ee7b7; font-size: 1rem;">' + cross_occur + '</p>') if cross_occur else ''}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    elif signal_result.is_bearish:
-        st.markdown(
-            f"""
-            <div class="trend-bearish">
-                <h2 style="color: #ef4444; margin:0; font-size: 1.8rem;">🔴 CURRENT TREND: BEARISH</h2>
-                <p style="margin: 5px 0 0 0; color: #fecaca; font-size: 1.1rem; font-weight: 500;">
-                    ⏱️ Timeframe: {selected_tf} | EMA 50 อยู่ใต้ EMA 150 (โมเมนตัมขาลง)
-                </p>
-                {('<p style="margin: 8px 0 0 0; color: #fca5a5; font-size: 1rem;">' + cross_occur + '</p>') if cross_occur else ''}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    else:
-        st.markdown(
-            f"""
-            <div class="trend-neutral">
-                <h2 style="color: #94a3b8; margin:0; font-size: 1.8rem;">⚪ CURRENT TREND: NEUTRAL</h2>
-                <p style="margin: 5px 0 0 0;">⏱️ Timeframe: {selected_tf} | เส้น EMA กำลังเกาะกลุ่มกัน</p>
-                {('<p style="margin: 8px 0 0 0; font-size: 1rem;">' + cross_occur + '</p>') if cross_occur else ''}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # แบ่งหน้าจอเป็น 2 ฝั่ง: ซ้าย (ตัวเลข 4 ช่อง + MTF) | ขวา (หน้าปัด Gauge)
-    col_metrics, col_gauge = st.columns([6, 4])
-
-    with col_metrics:
-        # ข้อมูล Metric ตัวเลขหลัก 4 ช่อง
-        m1, m2, m3, m4 = st.columns(4)
-        with m1:
-            st.metric(
-                label=f"ราคาปิด ({selected_symbol})",
-                value=f"{signal_result.close_price:,.2f}",
-            )
-        with m2:
-            st.metric(
-                label=f"EMA {fast_ema}",
-                value=f"{signal_result.ema_fast:,.2f}",
-                delta=f"{signal_result.ema_fast - signal_result.ema_slow:+.2f}",
-            )
-        with m3:
-            st.metric(
-                label=f"EMA {slow_ema}",
-                value=f"{signal_result.ema_slow:,.2f}",
-            )
-        with m4:
-            cross_text = "ไม่มีการตัดกัน"
-            cross_help = None
-            if signal_result.cross_signal == CrossSignal.CROSS_UP:
-                cross_text = "🚀 ตัดขึ้น (Uptrend)"
-                cross_help = f"ล่าสุด: {signal_result._format_candle_time_thai()}"
-            elif signal_result.cross_signal == CrossSignal.CROSS_DOWN:
-                cross_text = "🔻 ตัดลง (Downtrend)"
-                cross_help = f"ล่าสุด: {signal_result._format_candle_time_thai()}"
-            st.metric(
-                label="สัญญาณล่าสุด (Cross)",
-                value=cross_text,
-                help=cross_help,
-            )
-
-        st.markdown("<br>", unsafe_allow_html=True)
-
-        # สรุปเทรน Multi-Timeframe (MTF) ภายในคอลัมน์ซ้าย
-        st.markdown("#### 🧭 สรุปเทรน Multi-Timeframe (MTF)")
-        # จัดเป็น 2 แถว (แถวละ 3 ไทม์เฟรม) เพื่อให้สมดุลและไม่ให้มีพื้นที่ว่างด้านล่าง
-        mtf_rows = [["M5", "M15", "M30"], ["H1", "H4", "D1"]]
-
-        # โหลดราคา + วิเคราะห์เทรนทุกไทม์เฟรมแบบขนาน (ThreadPool) 
-        # แทนการวนลูป fetch ทีละตัว เพื่อลดเวลาหน้าแรกค้าง (5 เฟรม → เหลือ ~เท่าเฟรมเดียว)
-        mtf_tfs = [tf for row in mtf_rows for tf in row]
-
-        def _mtf_analyze_one(tf: str):
-            tf_df = drop_last_open_candle(cached_rates(selected_symbol, tf, 800))
-            trend = "NEUTRAL"
-            color = "#94a3b8"
-            rsi_val = None
-            if tf_df is not None and len(tf_df) > 0:
-                res = indicator_service.analyze(tf_df, symbol=selected_symbol, timeframe=tf)
-                if res:
-                    if res.is_bullish:
-                        trend, color = "BULLISH 🟢", "#10b981"
-                    elif res.is_bearish:
-                        trend, color = "BEARISH 🔴", "#ef4444"
-                # RSI ช่วยยืนยันโมเมนตัมของแต่ละกรอบเวลา
-                try:
-                    rsi_val = indicator_service.calculate_rsi(tf_df, 14)
-                except Exception:
-                    rsi_val = None
-            return tf, trend, color, rsi_val
-
-        mtf_results = {}
-        mtf_rsi = {}
-        with ThreadPoolExecutor(max_workers=min(len(mtf_tfs), 6)) as _pool:
-            for _tf, _trend, _col, _rsi in _pool.map(_mtf_analyze_one, mtf_tfs):
-                mtf_results[_tf] = (_trend, _col)
-                mtf_rsi[_tf] = _rsi
-
-        for row in mtf_rows:
-            row_cols = st.columns(len(row))
-            for col, tf in zip(row_cols, row):
-                tf_trend, tf_color = mtf_results[tf]
-                _rv = mtf_rsi.get(tf)
-
-                with col:
-                    # กล่องสรุปเทรนแบบกดได้: คลิกเพื่อสลับเลือกกรอบเวลา (Timeframe) ใน sidebar
-                    # แสดงค่า RSI เป็นบรรทัดบนสุดของแต่ละ TF แล้วตามด้วยชื่อ TF + สถานะเทรน
-                    if _rv is not None:
-                        _zshort = _rsi_zone(_rv)[0].split(" (")[0]
-                        btn_label = f"RSI {float(_rv):.1f} · {_zshort}\n{tf}  {tf_trend}"
-                    else:
-                        btn_label = f"{tf}\n{tf_trend}"
-                    # เน้นไทม์เฟรมที่กำลังเลือกอยู่
-                    is_active = (tf == selected_tf)
-                    # ใช้ on_click callback (รันก่อน widget instantiate) เพื่อไม่ให้ error
-                    # ตอนเขียนค่า selectbox ผ่าน session_state
-                    st.button(
-                        btn_label,
-                        key=f"mtf_{tf}",
-                        use_container_width=True,
-                        type="primary" if is_active else "secondary",
-                        on_click=_switch_timeframe,
-                        args=(tf,),
-                    )
-                    # ระบายสีขอบล่างของปุ่มตามสถานะเทรนของแต่ละไทม์เฟรม
-                    st.markdown(
-                        f"""
-                        <style>
-                        .st-key-mtf_{tf} button {{
-                            border-bottom: 3px solid {tf_color} !important;
-                            text-align: center;
-                            font-weight: 600;
-                        }}
-                        .st-key-mtf_{tf} button:hover {{
-                            filter: brightness(1.25);
-                            border-color: {tf_color};
-                        }}
-                        </style>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-        # แถวสรุป RSI ทุกกรอบเวลา
-        _rsi_cells = [mtf_rsi.get(tf) for tf in mtf_tfs]
-        if any(v is not None for v in _rsi_cells):
-            st.markdown(
-                '<div style="color:#94a3b8;font-size:0.85rem;margin-top:8px;">'
-                '📊 RSI ทุกกรอบเวลา: '
-                + " · ".join(
-                    f'<b style="color:{_rsi_zone(mtf_rsi[tf])[1]}">{tf} {float(mtf_rsi[tf]):.0f}'
-                    f' {_rsi_zone(mtf_rsi[tf])[0].split(" (")[0]}</b>'
-                    if mtf_rsi.get(tf) is not None else f'{tf} —'
-                    for tf in mtf_tfs
-                )
-                + '</div>',
-                unsafe_allow_html=True,
-            )
-
-    with col_gauge:
-        # หน้าปัดวัดระยะห่าง EMA แบบยืดหยุ่น (Responsive)
-        spread_ema = signal_result.ema_fast - signal_result.ema_slow
-        max_range = max(abs(spread_ema) * 2, 10.0)
-        gauge_color = "#10b981" if signal_result.is_bullish else "#ef4444"
-
-        fig_gauge = go.Figure(
-            go.Indicator(
-                mode="gauge+number",
-                value=spread_ema,
-                domain={"x": [0, 1], "y": [0, 1]},
-                number={"font": {"color": "#f8fafc", "size": 36}, "valueformat": ".1f"},
-                gauge={
-                    "axis": {"range": [-max_range, max_range], "tickwidth": 1, "tickcolor": "#94a3b8"},
-                    "bar": {"color": gauge_color},
-                    "bgcolor": "rgba(30, 41, 59, 0.5)",
-                    "borderwidth": 1,
-                    "bordercolor": "rgba(255,255,255,0.1)",
-                    "steps": [
-                        {"range": [-max_range, 0], "color": "rgba(239, 68, 68, 0.15)"},
-                        {"range": [0, max_range], "color": "rgba(16, 185, 129, 0.15)"},
-                    ],
-                    "threshold": {
-                        "line": {"color": "#f59e0b", "width": 3},
-                        "thickness": 0.75,
-                        "value": spread_ema,
-                    },
-                },
-            )
-        )
-        fig_gauge.update_layout(
-            autosize=True,
-            height=220,
-            margin=dict(l=10, r=10, t=40, b=10),
-            title=dict(text="📏 EMA Distance (EMA50 - EMA150)", x=0.5, xanchor="center", font=dict(size=14, color="#cbd5e1")),
-            paper_bgcolor="rgba(0,0,0,0)",
-            font={"color": "#e2e8f0"},
-        )
-        st.plotly_chart(fig_gauge, use_container_width=True, config={"displayModeBar": False})
-
-        st.markdown(
-            """
-            <div style="background-color: rgba(56, 189, 248, 0.1); border-left: 4px solid #38bdf8; padding: 10px 15px; border-radius: 4px; font-size: 0.9rem; color: #cbd5e1; margin-top: -10px;">
-                💡 <b>EMA Distance คืออะไร?</b><br>
-                คือ <b>"ระยะห่าง"</b> ระหว่างเส้น EMA 50 กับ EMA 150 <br>
-                • <b>ค่าเป็นบวก (สีเขียว)</b>: EMA 50 อยู่เหนือ 150 แสดงถึง <b>โมเมนตัมขาขึ้น (Uptrend)</b> ยิ่งตัวเลขมาก ยิ่งขึ้นแรง<br>
-                • <b>ค่าติดลบ (สีแดง)</b>: EMA 50 อยู่ใต้ 150 แสดงถึง <b>โมเมนตัมขาลง (Downtrend)</b> ยิ่งติดลบมาก ยิ่งลงแรง<br>
-                • <b>ค่าเข้าใกล้ 0</b>: กราฟกำลังพักตัว (Sideway) หรือ <b>เตรียมเกิดการตัดกัน (Cross)</b>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-else:
+df_price = df_rates if df_rates is not None and len(df_rates) > 0 else None
+if df_price is None:
     st.warning(
         "⚠️ ไม่สามารถดึงข้อมูลราคาได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตหรือลองใหม่ภายหลัง"
     )
-
-
 # ==========================================
-# 6. Interactive Candlestick + EMA Chart
+# 5. Interactive Candlestick Chart
 # ==========================================
-if df_ema_full is not None and len(df_ema_full) > 0:
-    with st.expander("📈 ดูกราฟแท่งเทียน Candlestick พร้อมเส้น EMA 50 / 150 แบบละเอียด", expanded=False):
-        df_plot = df_ema_full.tail(120)
+if df_price is not None and len(df_price) > 0:
+    with st.expander("📈 ดูกราฟแท่งเทียน Candlestick แบบละเอียด", expanded=False):
+        df_plot = df_price.tail(120)
 
         fig_chart = make_subplots(
             rows=2,
@@ -2959,38 +2434,10 @@ if df_ema_full is not None and len(df_ema_full) > 0:
             col=1,
         )
 
-        # เส้น EMA 50 (สีฟ้าอ่อน / นีออน)
-        fast_col = f"ema_{fast_ema}"
-        if fast_col in df_plot:
-            fig_chart.add_trace(
-                go.Scatter(
-                    x=df_plot["time"],
-                    y=df_plot[fast_col],
-                    line=dict(color="#38bdf8", width=2),
-                    name=f"EMA {fast_ema} (Fast)",
-                ),
-                row=1,
-                col=1,
-            )
-
-        # เส้น EMA 150 (สีส้มนีออน)
-        slow_col = f"ema_{slow_ema}"
-        if slow_col in df_plot:
-            fig_chart.add_trace(
-                go.Scatter(
-                    x=df_plot["time"],
-                    y=df_plot[slow_col],
-                    line=dict(color="#f97316", width=2.5),
-                    name=f"EMA {slow_ema} (Slow)",
-                ),
-                row=1,
-                col=1,
-            )
-
         # เส้นแนวรับ/แนวต้านอัตโนมัติ (SR) ซ้อนบนกราฟ
-        sr_info = compute_support_resistance(df_ema_full)
-        atr_value = compute_atr(df_ema_full)
-        atr_base_value = compute_atr(df_ema_full, 100) if len(df_ema_full) > 100 else None
+        sr_info = compute_support_resistance(df_price)
+        atr_value = compute_atr(df_price)
+        atr_base_value = compute_atr(df_price, 100) if len(df_price) > 100 else None
         _lo = float(df_plot["low"].min()) * 0.995
         _hi = float(df_plot["high"].max()) * 1.005
         for lv in sr_info["levels"]:
@@ -3029,7 +2476,7 @@ if df_ema_full is not None and len(df_ema_full) > 0:
                 zigzag_data = None
             else:
                 zigzag_data = _zz_calc(
-                    df_ema_full,
+                    df_price,
                     12,
                     5,
                     3,
@@ -3072,12 +2519,12 @@ if df_ema_full is not None and len(df_ema_full) > 0:
 
         # 🎯 จุดกลับตัวตามเทรน: Fib retracement + VWAP + แท่งกลับตัว (Pin Bar/Engulfing)
         try:
-            _rev_ms = compute_market_structure(df_ema_full)
+            _rev_ms = compute_market_structure(df_price)
             rev_data = _compute_reversal_setup(
-                df_ema_full,
+                df_price,
                 zigzag_data,
                 _rev_ms,
-                float(df_ema_full["close"].iloc[-1]),
+                float(df_price["close"].iloc[-1]),
                 atr_value,
             )
             st.session_state["rev_setup_data"] = rev_data
@@ -3214,18 +2661,10 @@ with kpi3:
     else:
         st.metric("สกุลเงินที่ได้รับผลกระทบสูงสุด", "-")
 
-# 🎯 สรุปทิศทางเทรด (Trade Verdict) — ภาพรวมว่าเทรดไปทางไหน
-# (วางหลัง red_news_this_week ซึ่งมีข่าวแดงครบ + กรองสกุลเงินแล้ว)
-if "mtf_results" in locals():
-    verdict = compute_trade_verdict(mtf_results, selected_tf, red_news_this_week)
-    st.markdown(
-        _verdict_panel_html(verdict, countdown_to_news),
-        unsafe_allow_html=True,
-    )
-
+if df_price is not None and len(df_price) > 0:
     # 📊 RSI(14) + Divergence — ตัวช่วยยืนยันที่สอง
     _atrv = locals().get("atr_value") if "atr_value" in locals() else None
-    _df_now = locals().get("df_ema_full")
+    _df_now = df_price
     if _df_now is not None and len(_df_now) > 0:
         try:
             _rsi_data = indicator_service.compute_rsi_divergence(_df_now, 14)
@@ -3275,7 +2714,7 @@ if "mtf_results" in locals():
     # 💵 แผงดอลลาร์ (DXY) — ตัวขับเคลื่อนทองคำ/คู่เงินฝั่ง USD
     try:
         _dxy = compute_dxy_view(
-            gold_df=locals().get("df_ema_full"), timeframe_str=selected_tf, symbol=selected_symbol
+            gold_df=df_price, timeframe_str=selected_tf, symbol=selected_symbol
         )
         if _dxy:
             st.markdown(_dxy_panel_html(_dxy), unsafe_allow_html=True)
@@ -3290,7 +2729,7 @@ if "mtf_results" in locals():
     try:
         _cur_px = sr_info.get("current_close") if "sr_info" in locals() and sr_info else None
         _fired_alert = check_price_alert(
-            selected_symbol, selected_tf, df=locals().get("df_ema_full"), close_price=_cur_px
+            selected_symbol, selected_tf, df=df_price, close_price=_cur_px
         )
         if _fired_alert:
             _msg = _price_alert_message(_fired_alert)
