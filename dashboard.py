@@ -2202,12 +2202,24 @@ def _market_calendar_grid_html(year: int, month: int) -> str:
         today_dot = (
             '<div class="mc-today">วันนี้</div>' if is_today else ""
         )
+        holiday = ds.get("holiday")
+        name_html = ""
+        if holiday is not None:
+            short_name = holiday.name_th
+            for _suffix in (" (25 ธันวาคม)", " (4 กรกฎาคม)"):
+                short_name = short_name.replace(_suffix, "")
+            if short_name.startswith("วัน"):
+                short_name = short_name[2:]
+            name_html = (
+                f'<div class="mc-name" style="color:{ds["color"]};">'
+                f'{html.escape(short_name)}</div>'
+            )
         cells += (
             f'<div class="mc-cell" title="{title}" '
             f'style="background:{ds["bg"]};border:{border};">'
             f'<div class="mc-num" style="color:{ds["color"] if ds["status"] != "TRADING" else "#e2e8f0"};">{d.day}</div>'
             f'<div class="mc-tag" style="color:{ds["color"]};">{ds["short"]}</div>'
-            f'{today_dot}</div>'
+            f'{name_html}{today_dot}</div>'
         )
     legend = [
         ("#10b981", "rgba(16,185,129,0.14)", "✅ เทรดได้ปกติ"),
@@ -2231,14 +2243,15 @@ def _market_calendar_grid_html(year: int, month: int) -> str:
         ".mc-head{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:6px;}"
         ".mc-head div{text-align:center;color:#94a3b8;font-weight:700;font-size:0.9rem;padding:4px 0;}"
         ".mc-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;}"
-        ".mc-cell{min-height:66px;border-radius:8px;padding:6px 8px;display:flex;"
+        ".mc-cell{min-height:86px;border-radius:8px;padding:6px 8px;display:flex;"
         "flex-direction:column;justify-content:space-between;}"
         ".mc-empty{background:transparent;border:1px dashed rgba(255,255,255,0.05)!important;}"
         ".mc-num{font-size:1.15rem;font-weight:800;line-height:1.1;}"
         ".mc-tag{font-size:0.75rem;font-weight:700;line-height:1.2;}"
+        ".mc-name{font-size:0.68rem;font-weight:600;line-height:1.2;margin-top:2px;overflow-wrap:anywhere;}"
         ".mc-today{font-size:0.7rem;color:#f8fafc;font-weight:800;}"
-        "@media(max-width:768px){.mc-cell{min-height:54px;padding:4px;}"
-        ".mc-tag{font-size:0.65rem;}.mc-num{font-size:0.95rem;}}"
+        "@media(max-width:768px){.mc-cell{min-height:70px;padding:4px;}"
+        ".mc-tag{font-size:0.65rem;}.mc-name{font-size:0.58rem;}.mc-num{font-size:0.95rem;}}"
         "</style>"
         f'<div class="mc-head">{thead}</div>'
         f'<div class="mc-grid">{cells}</div>'
