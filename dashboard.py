@@ -10,8 +10,10 @@ Trading Assistant & Alert System - Web Dashboard
 
 import datetime
 import calendar
+import html
 import json
 from pathlib import Path
+from typing import Optional
 from concurrent.futures import ThreadPoolExecutor
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -28,8 +30,10 @@ except ImportError:
 from services.indicator_service import IndicatorService, TrendState, CrossSignal
 from services.news_service import ForexFactoryNewsService, ForexNewsItem
 from services.notifier import NotificationService
+from services.market_calendar_service import MarketCalendarService
 
 logger = get_logger("Dashboard")
+market_calendar = MarketCalendarService()
 
 
 def _st_secret(key: str, default: str = ""):
@@ -2119,7 +2123,14 @@ def compute_trading_sessions(now=None) -> dict:
                 "secs_to_open": secs_to_open,
             }
         )
-    return {"sessions": sessions, "now": now, "is_weekend": is_weekend, "overlaps": compute_session_overlaps(sessions)}
+    day_status = market_calendar.get_day_status(now.date())
+    return {
+        "sessions": sessions,
+        "now": now,
+        "is_weekend": is_weekend or not day_status["can_trade"],
+        "day_status": day_status,
+        "overlaps": compute_session_overlaps(sessions),
+    }
 
 
 def _fmt_hhmm_countdown(seconds: float) -> str:
@@ -2185,11 +2196,48 @@ def _sessions_html(info: dict) -> str:
             f'</div>'
         )
 
+    day_status = info.get("day_status") or market_calendar.get_day_status(info["now"].date())
     banner = ""
-    if info["is_weekend"]:
+    st = day_status["status"]
+    if st == "HOLIDAY":
+        next_td = market_calendar.next_trading_day(day_status["date"] + datetime.timedelta(days=1))
+        next_txt = (
+            f'วันทำการถัดไป: {next_td.strftime("%d/%m/%Y")} ({market_calendar.get_day_status(next_td)["day_name_th"]})'
+            if next_td else ""
+        )
+        banner = (
+            f'<div style="margin-bottom:12px;padding:12px 16px;border-left:5px solid #ef4444;'
+            f'background:rgba(239,68,68,0.18);border-radius:8px;color:#fecaca;font-size:1.05rem;">'
+            f'<b>🚫 วันหยุดธนาคาร/ตลาดสหรัฐฯ — ตลาดปิด ทองคำ (XAUUSD) เทรดไม่ได้</b><br/>'
+            f'<span style="font-size:0.98rem;">{day_status["detail"]} · {next_txt}</span></div>'
+        )
+    elif st == "WEEKEND":
+        next_td = market_calendar.next_trading_day(day_status["date"] + datetime.timedelta(days=1))
+        next_txt = (
+            f'จะกลับมาเปิดวันทำการถัดไป {next_td.strftime("%d/%m/%Y")} ({market_calendar.get_day_status(next_td)["day_name_th"]}) ช่วงเช้า'
+            if next_td else "จะกลับมาเปิดวันจันทร์ช่วงเช้า"
+        )
         banner = (
             f'<div style="margin-bottom:10px;color:#f87171;font-weight:700;">'
-            f'🚫 วันหยุดสุดสัปดาห์ — ตลาดปิด จะกลับมาเปิดวันจันทร์ช่วงเช้า</div>'
+            f'🚫 วันหยุดสุดสัปดาห์ — ตลาดปิด {next_txt}</div>'
+        )
+    elif st in ("EARLY_CLOSE", "BANK_HOLIDAY"):
+        banner = (
+            f'<div style="margin-bottom:10px;padding:10px 14px;border-left:4px solid {day_status["color"]};'
+            f'background:{day_status["bg"]};border-radius:6px;color:#e2e8f0;font-size:0.98rem;">'
+            f'<b>{day_status["label"]}</b> — {day_status["detail"]}</div>'
+        )
+    else:
+        next_h = market_calendar.next_closed_market_day(day_status["date"])
+        next_h_txt = (
+            f'ถัดไป: {next_h.date.strftime("%d/%m/%Y")} {next_h.name_th}'
+            if next_h else ""
+        )
+        banner = (
+            f'<div style="margin-bottom:10px;padding:8px 14px;border-left:4px solid #10b981;'
+            f'background:rgba(16,185,129,0.12);border-radius:6px;color:#a7f3d0;font-size:0.95rem;">'
+            f'<b>✅ วันนี้เป็นวันเทรดปกติ</b> — ตลาดสหรัฐฯ เปิดเต็มวัน '
+            f'<span style="color:#94a3b8;">| วันหยุดตลาดสหรัฐฯ {next_h_txt}</span></div>'
         )
 
     overlap_rows = ""
@@ -2323,6 +2371,99 @@ def render_html_table(rows: list, colors: list, actual_col: str, band_keys: list
         f'<table class="news-table"><thead><tr>{thead}</tr></thead><tbody>{tbody}</tbody></table>'
         "</div>"
     )
+
+
+def market_day_status_banner(day: datetime.date) -> str:
+    """สร้างแบนเนอร์บอกสถานะวันเทรด/วันหยุดสหรัฐฯ สำหรับ Day Selector"""
+    ds = market_calendar.get_day_status(day)
+    label_day = f'{ds["day_name_th"]} ({day.strftime("%d/%m/%Y")})'
+    if ds["status"] == "HOLIDAY":
+        next_td = market_calendar.next_trading_day(day + datetime.timedelta(days=1))
+        next_txt = (
+            f'<br/><span style="font-size:0.95rem;">วันที่กลับมาเทรดได้ปกติ: '
+            f'{next_td.strftime("%d/%m/%Y")} ({market_calendar.get_day_status(next_td)["day_name_th"]})</span>'
+            if next_td else ""
+        )
+        return (
+            f'<div style="background:rgba(239,68,68,0.18);border:1px solid #ef4444;'
+            f'border-left:5px solid #ef4444;border-radius:10px;padding:14px 18px;'
+            f'margin:10px 0;color:#fecaca;font-size:1.05rem;">'
+            f'<b>⛔ {label_day}: ตลาดปิด — ทองคำ (XAUUSD) เทรดไม่ได้</b><br/>'
+            f'{ds["detail"]}{next_txt}</div>'
+        )
+    if ds["status"] in ("EARLY_CLOSE", "BANK_HOLIDAY"):
+        return (
+            f'<div style="background:{ds["bg"]};border:1px solid {ds["color"]};'
+            f'border-left:5px solid {ds["color"]};border-radius:10px;padding:12px 16px;'
+            f'margin:10px 0;color:#e2e8f0;font-size:1rem;">'
+            f'<b>{label_day}: {ds["label"]}</b><br/>{ds["detail"]}</div>'
+        )
+    return ""
+
+
+def _market_calendar_grid_html(year: int, month: int) -> str:
+    """สร้างตารางปฏิทินรายเดือนแบบ color-code: เทรดปกติ / หยุดสหรัฐฯ / ปิดเร็ว / สุดสัปดาห์"""
+    days = market_calendar.month_days(year, month)
+    pad = datetime.date(year, month, 1).weekday()
+    today = datetime.date.today()
+    headers = ("จันทร์", "อังคาร", "พุธ", "พฤหัสฯ", "ศุกร์", "เสาร์", "อาทิตย์")
+    thead = "".join(f"<div>{h}</div>" for h in headers)
+    cells = '<div class="mc-cell mc-empty"></div>' * pad
+    for ds in days:
+        d = ds["date"]
+        is_today = d == today
+        border = "2px solid #f8fafc" if is_today else f"1px solid {ds['color']}"
+        title = html.escape(
+            f'{d.strftime("%d/%m/%Y")} {ds["day_name_th"]} — {ds["label"]}: {ds["detail"]}'
+        )
+        today_dot = (
+            '<div class="mc-today">วันนี้</div>' if is_today else ""
+        )
+        cells += (
+            f'<div class="mc-cell" title="{title}" '
+            f'style="background:{ds["bg"]};border:{border};">'
+            f'<div class="mc-num" style="color:{ds["color"] if ds["status"] != "TRADING" else "#e2e8f0"};">{d.day}</div>'
+            f'<div class="mc-tag" style="color:{ds["color"]};">{ds["short"]}</div>'
+            f'{today_dot}</div>'
+        )
+    legend = [
+        ("#10b981", "rgba(16,185,129,0.14)", "✅ เทรดได้ปกติ"),
+        ("#ef4444", "rgba(239,68,68,0.22)", "⛔ วันหยุดสหรัฐฯ (ตลาด/ทองปิด)"),
+        ("#f59e0b", "rgba(245,158,11,0.18)", "⚠️ เปิดแต่ปิดเร็ว"),
+        ("#38bdf8", "rgba(56,189,248,0.16)", "ℹ️ ธนาคารสหรัฐฯ ปิด (ตลาดยังเปิด)"),
+        ("#94a3b8", "rgba(148,163,184,0.12)", "🗓️ สุดสัปดาห์ (ตลาดปิด)"),
+    ]
+    legend_html = "".join(
+        f'<span style="display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0;'
+        f'font-size:0.9rem;color:#cbd5e1;">'
+        f'<span style="width:14px;height:14px;border-radius:4px;background:{bg};'
+        f'border:1px solid {color};display:inline-block;"></span>{txt}</span>'
+        for color, bg, txt in legend
+    )
+    return (
+        '<div class="mc-wrap">'
+        "<style>"
+        ".mc-wrap{background:rgba(15,23,42,0.9);border:1px solid rgba(255,255,255,0.08);"
+        "border-radius:14px;padding:16px 18px;margin:12px 0 8px 0;}"
+        ".mc-head{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:6px;}"
+        ".mc-head div{text-align:center;color:#94a3b8;font-weight:700;font-size:0.9rem;padding:4px 0;}"
+        ".mc-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;}"
+        ".mc-cell{min-height:66px;border-radius:8px;padding:6px 8px;display:flex;"
+        "flex-direction:column;justify-content:space-between;}"
+        ".mc-empty{background:transparent;border:1px dashed rgba(255,255,255,0.05)!important;}"
+        ".mc-num{font-size:1.15rem;font-weight:800;line-height:1.1;}"
+        ".mc-tag{font-size:0.75rem;font-weight:700;line-height:1.2;}"
+        ".mc-today{font-size:0.7rem;color:#f8fafc;font-weight:800;}"
+        "@media(max-width:768px){.mc-cell{min-height:54px;padding:4px;}"
+        ".mc-tag{font-size:0.65rem;}.mc-num{font-size:0.95rem;}}"
+        "</style>"
+        f'<div class="mc-head">{thead}</div>'
+        f'<div class="mc-grid">{cells}</div>'
+        f'<div style="display:flex;flex-wrap:wrap;margin-top:12px;padding-top:10px;'
+        f'border-top:1px solid rgba(255,255,255,0.08);">{legend_html}</div>'
+        "</div>"
+    )
+
 
 # ==========================================
 # 3. Sidebar Controls & System Status
@@ -3180,12 +3321,13 @@ if "mtf_results" in locals():
     except Exception as _e:
         logger.warning(f"ตรวจแจ้งเตือนราคาไม่สำเร็จ: {_e}")
 
-# แท็บแสดง 3 มุมมองตามโจทย์: สรุปรายสัปดาห์, ดูแยกตามวัน, และ ปฏิทินรายเดือน
-tab_weekly, tab_daily, tab_calendar = st.tabs(
+# แท็บแสดง 4 มุมมอง: สรุปรายสัปดาห์, ดูแยกตามวัน, ปฏิทินข่าวรายเดือน, และ วันเทรด/วันหยุดสหรัฐฯ
+tab_weekly, tab_daily, tab_calendar, tab_market_calendar = st.tabs(
     [
         "📅 1. สรุปรายสัปดาห์ (Weekly Summary)",
         "📆 2. ดูแยกตามวัน (Day Selector)",
-        "🗓️ 3. ปฏิทินรายเดือน (Monthly Calendar View)",
+        "🗓️ 3. ปฏิทินข่าวรายเดือน (Monthly Calendar View)",
+        "🏦 4. วันเทรด & วันหยุดสหรัฐฯ (US Market Holidays)",
     ]
 )
 
@@ -3248,20 +3390,24 @@ with tab_daily:
 
     selected_date = day_options[selected_day_label]
     selected_date_str = selected_date.strftime("%Y-%m-%d")
+    st.markdown(market_day_status_banner(selected_date), unsafe_allow_html=True)
 
     grouped_news = news_service.group_by_day(red_news_this_week)
     day_news_items = grouped_news.get(selected_date_str, [])
 
     # เงื่อนไขสำคัญตามโจทย์: หากวันไหน 'ไม่มีข่าวสีแดง' ให้พิมพ์บอกสถานะอย่างชัดเจน
     if not day_news_items:
-        st.markdown(
-            f"""
-            <div class="safe-trading-banner">
-                🟢 <b>{selected_day_label}</b>: วันนี้ไม่มีข่าวสีแดง สามารถเทรดได้ตลอดวัน 🎉
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        if market_calendar.get_day_status(selected_date)["status"] == "TRADING":
+            st.markdown(
+                f"""
+                <div class="safe-trading-banner">
+                    🟢 <b>{selected_day_label}</b>: วันนี้ไม่มีข่าวสีแดง สามารถเทรดได้ตลอดวัน 🎉
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        else:
+            st.caption("ไม่มีข่าวสีแดงในวันนี้ (ดูสถานะตลาดด้านบน)")
     else:
         st.markdown(
             f"<div style='margin: 10px 0; color: #f87171; font-weight: bold;'>⚠️ พบข่าวสีแดงทั้งหมด {len(day_news_items)} ข่าว ใน {selected_day_label}:</div>",
@@ -3358,6 +3504,97 @@ with tab_calendar:
         )
     else:
         st.info(f"ไม่มีข้อมูลข่าวแดงในเดือน {month_names[selected_month_idx - 1]} {selected_year} ตามตัวกรองปัจจุบัน")
+
+# ----------------------------------------------------
+# Tab 4: ปฏิทินวันเทรด & วันหยุดธนาคารสหรัฐฯ
+# ----------------------------------------------------
+with tab_market_calendar:
+    st.markdown("### 🏦 ปฏิทินวันเทรดปกติ & วันหยุดธนาคารสหรัฐอเมริกา")
+    st.caption(
+        "อิงปฏิทิน NYSE / COMEX และธนาคารสหรัฐฯ — วันที่ระบุว่า 'ปิด' ตลาดหุ้นและทองคำ futures ปิด "
+        "ทองคำ (XAUUSD) เทรดไม่ได้ เช่น 25 ธันวาคม 2026"
+    )
+
+    _today_cal = datetime.date.today()
+    month_names_th = (
+        "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+        "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+    )
+    _years = list(range(_today_cal.year - 1, _today_cal.year + 4))
+    _col_y, _col_m = st.columns(2)
+    with _col_y:
+        cal_year = st.selectbox("เลือกปี (Year)", _years, index=_years.index(_today_cal.year), key="mc_year")
+    with _col_m:
+        cal_month = st.selectbox(
+            "เลือกเดือน (Month)", range(1, 13), index=_today_cal.month - 1,
+            format_func=lambda x: month_names_th[x - 1], key="mc_month",
+        )
+
+    days_info = market_calendar.month_days(cal_year, cal_month)
+    n_trading = sum(1 for d in days_info if d["status"] == "TRADING")
+    n_closed = sum(1 for d in days_info if d["status"] == "HOLIDAY")
+    n_early = sum(1 for d in days_info if d["status"] == "EARLY_CLOSE")
+    n_weekend = sum(1 for d in days_info if d["status"] == "WEEKEND")
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("✅ วันเทรดได้ปกติ", f"{n_trading} วัน", border=True)
+    k2.metric("⛔ วันตลาดปิด (หยุดสหรัฐฯ)", f"{n_closed} วัน", border=True)
+    k3.metric("⚠️ วันปิดเร็ว", f"{n_early} วัน", border=True)
+    k4.metric("🗓️ วันหยุดสุดสัปดาห์", f"{n_weekend} วัน", border=True)
+
+    st.markdown(_market_calendar_grid_html(cal_year, cal_month), unsafe_allow_html=True)
+
+    st.markdown(f"#### 📌 วันที่ไม่ใช่วันเทรดปกติในเดือน {month_names_th[cal_month - 1]} {cal_year}")
+    month_special = [d for d in days_info if d["status"] != "TRADING"]
+    if month_special:
+        st.dataframe(
+            [
+                {
+                    "วันที่": d["date"].strftime("%Y-%m-%d"),
+                    "วัน": d["day_name_th"],
+                    "สถานะ": d["label"],
+                    "รายละเอียด": d["detail"],
+                }
+                for d in month_special
+            ],
+            hide_index=True,
+            column_config={"รายละเอียด": st.column_config.TextColumn(width="large")},
+        )
+    else:
+        st.success("เดือนนี้ทุกวันทำการเปิดปกติ ไม่มีวันหยุดตลาดสหรัฐฯ")
+
+    st.markdown(f"#### 📋 รายการวันหยุดธนาคาร/ตลาดสหรัฐฯ ทั้งหมด ปี {cal_year}")
+    year_rows = []
+    for h in market_calendar.holidays(cal_year):
+        if h.closes_market:
+            status = "⛔ ตลาดปิด (เทรดไม่ได้)"
+        elif h.early_close:
+            status = "⚠️ ปิดเร็ว (Early Close)"
+        else:
+            status = "ℹ️ ธนาคารปิด (ตลาดยังเปิด)"
+        year_rows.append(
+            {
+                "วันที่": h.date.strftime("%Y-%m-%d"),
+                "วัน": h.day_name_th,
+                "ชื่อวันหยุด (ไทย)": h.name_th,
+                "ชื่อวันหยุด (อังกฤษ)": h.name_en,
+                "สถานะตลาดทองคำ": status,
+                "หมายเหตุ": h.note,
+            }
+        )
+    st.dataframe(
+        year_rows,
+        hide_index=True,
+        column_config={
+            "ชื่อวันหยุด (ไทย)": st.column_config.TextColumn(width="medium"),
+            "หมายเหตุ": st.column_config.TextColumn(width="large"),
+        },
+    )
+    st.caption(
+        "*วันหยุดคำนวณตามกฎทางการของ NYSE/COMEX และธนาคารสหรัฐฯ (เลื่อนวันหยุดที่ตรงสุดสัปดาห์อัตโนมัติ) "
+        "บางโบรกเกอร์อาจปิด/เปิดต่างออกไปเล็กน้อยในวันที่ธนาคารปิดแต่ตลาดหุ้นยังเปิด "
+        "ควรตรวจสอบตารางทำการของโบรกเกอร์ก่อนวางออเดอร์"
+    )
 
 # ==========================================
 # 8. Footer
