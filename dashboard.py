@@ -2385,47 +2385,65 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
 
-def render_us_holiday_table(cal_year: int) -> None:
-    st.markdown(f"#### 📋 รายการวันหยุดธนาคาร/ตลาดสหรัฐฯ ทั้งหมด ปี {cal_year}")
-    year_rows = []
-    for h in market_calendar.holidays(cal_year):
-        if h.closes_market:
-            status = "⛔ ตลาดปิด (เทรดไม่ได้)"
-        elif h.early_close:
-            status = "⚠️ ปิดเร็ว (Early Close)"
-        else:
-            status = "ℹ️ ธนาคารปิด (ตลาดยังเปิด)"
-        year_rows.append(
-            {
-                "วันที่": h.date.strftime("%Y-%m-%d"),
-                "วัน": h.day_name_th,
-                "ชื่อวันหยุด (ไทย)": h.name_th,
-                "ชื่อวันหยุด (อังกฤษ)": h.name_en,
-                "สถานะตลาดทองคำ": status,
-                "หมายเหตุ": h.note,
-            }
-        )
-    st.dataframe(
-        year_rows,
-        hide_index=True,
-        column_config={
-            "ชื่อวันหยุด (ไทย)": st.column_config.TextColumn(width="medium"),
-            "หมายเหตุ": st.column_config.TextColumn(width="large"),
-        },
-    )
-    st.caption(
-        "*วันหยุดคำนวณตามกฎทางการของ NYSE/COMEX และธนาคารสหรัฐฯ (เลื่อนวันหยุดที่ตรงสุดสัปดาห์อัตโนมัติ) "
-        "บางโบรกเกอร์อาจปิด/เปิดต่างออกไปเล็กน้อยในวันที่ธนาคารปิดแต่ตลาดหุ้นยังเปิด "
-        "ควรตรวจสอบตารางทำการของโบรกเกอร์ก่อนวางออเดอร์"
-    )
-
-
 # ==========================================
 # 4. Main Header & Top Status
 # ==========================================
 st.markdown("# 🚀 Forex Trading Assistant & Live Alert System")
 render_live_clock(selected_symbol)
-render_us_holiday_table(st.session_state.get("mc_year", datetime.date.today().year))
+
+st.markdown("### 🏦 ปฏิทินวันเทรดปกติ & วันหยุดธนาคารสหรัฐอเมริกา")
+st.caption(
+    "อิงปฏิทิน NYSE / COMEX และธนาคารสหรัฐฯ — วันที่ระบุว่า 'ปิด' ตลาดหุ้นและทองคำ futures ปิด "
+    "ทองคำ (XAUUSD) เทรดไม่ได้ เช่น 25 ธันวาคม 2026"
+)
+
+_today_cal = datetime.date.today()
+month_names_th = (
+    "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+    "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+)
+_years = list(range(_today_cal.year - 1, _today_cal.year + 4))
+_col_y, _col_m = st.columns(2)
+with _col_y:
+    cal_year = st.selectbox("เลือกปี (Year)", _years, index=_years.index(_today_cal.year), key="mc_year")
+with _col_m:
+    cal_month = st.selectbox(
+        "เลือกเดือน (Month)", range(1, 13), index=_today_cal.month - 1,
+        format_func=lambda x: month_names_th[x - 1], key="mc_month",
+    )
+
+days_info = market_calendar.month_days(cal_year, cal_month)
+n_trading = sum(1 for d in days_info if d["status"] == "TRADING")
+n_closed = sum(1 for d in days_info if d["status"] == "HOLIDAY")
+n_early = sum(1 for d in days_info if d["status"] == "EARLY_CLOSE")
+n_weekend = sum(1 for d in days_info if d["status"] == "WEEKEND")
+
+k1, k2, k3, k4 = st.columns(4)
+k1.metric("✅ วันเทรดได้ปกติ", f"{n_trading} วัน", border=True)
+k2.metric("⛔ วันตลาดปิด (หยุดสหรัฐฯ)", f"{n_closed} วัน", border=True)
+k3.metric("⚠️ วันปิดเร็ว", f"{n_early} วัน", border=True)
+k4.metric("🗓️ วันหยุดสุดสัปดาห์", f"{n_weekend} วัน", border=True)
+
+st.markdown(_market_calendar_grid_html(cal_year, cal_month), unsafe_allow_html=True)
+
+st.markdown(f"#### 📌 วันที่ไม่ใช่วันเทรดปกติในเดือน {month_names_th[cal_month - 1]} {cal_year}")
+month_special = [d for d in days_info if d["status"] != "TRADING"]
+if month_special:
+    st.dataframe(
+        [
+            {
+                "วันที่": d["date"].strftime("%Y-%m-%d"),
+                "วัน": d["day_name_th"],
+                "สถานะ": d["label"],
+                "รายละเอียด": d["detail"],
+            }
+            for d in month_special
+        ],
+        hide_index=True,
+        column_config={"รายละเอียด": st.column_config.TextColumn(width="large")},
+    )
+else:
+    st.success("เดือนนี้ทุกวันทำการเปิดปกติ ไม่มีวันหยุดตลาดสหรัฐฯ")
 
 # ดึงข้อมูลราคาจาก Yahoo Finance (ใช้ Cache เพื่อให้โหลดเร็วขึ้นเมื่อกลับมาดูซ้ำ)
 with st.spinner("กำลังดึงข้อมูลแท่งเทียน..."):
@@ -2524,13 +2542,12 @@ if df_price is not None and len(df_price) > 0:
     except Exception as _e:
         logger.warning(f"ตรวจแจ้งเตือนราคาไม่สำเร็จ: {_e}")
 
-# แท็บแสดง 4 มุมมอง: สรุปรายสัปดาห์, ดูแยกตามวัน, ปฏิทินข่าวรายเดือน, และ วันเทรด/วันหยุดสหรัฐฯ
-tab_weekly, tab_daily, tab_calendar, tab_market_calendar = st.tabs(
+# แท็บแสดง 3 มุมมอง: สรุปรายสัปดาห์, ดูแยกตามวัน, และปฏิทินข่าวรายเดือน
+tab_weekly, tab_daily, tab_calendar = st.tabs(
     [
         "📅 1. สรุปรายสัปดาห์ (Weekly Summary)",
         "📆 2. ดูแยกตามวัน (Day Selector)",
         "🗓️ 3. ปฏิทินข่าวรายเดือน (Monthly Calendar View)",
-        "🏦 4. วันเทรด & วันหยุดสหรัฐฯ (US Market Holidays)",
     ]
 )
 
@@ -2707,64 +2724,6 @@ with tab_calendar:
         )
     else:
         st.info(f"ไม่มีข้อมูลข่าวแดงในเดือน {month_names[selected_month_idx - 1]} {selected_year} ตามตัวกรองปัจจุบัน")
-
-# ----------------------------------------------------
-# Tab 4: ปฏิทินวันเทรด & วันหยุดธนาคารสหรัฐฯ
-# ----------------------------------------------------
-with tab_market_calendar:
-    st.markdown("### 🏦 ปฏิทินวันเทรดปกติ & วันหยุดธนาคารสหรัฐอเมริกา")
-    st.caption(
-        "อิงปฏิทิน NYSE / COMEX และธนาคารสหรัฐฯ — วันที่ระบุว่า 'ปิด' ตลาดหุ้นและทองคำ futures ปิด "
-        "ทองคำ (XAUUSD) เทรดไม่ได้ เช่น 25 ธันวาคม 2026"
-    )
-
-    _today_cal = datetime.date.today()
-    month_names_th = (
-        "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
-        "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
-    )
-    _years = list(range(_today_cal.year - 1, _today_cal.year + 4))
-    _col_y, _col_m = st.columns(2)
-    with _col_y:
-        cal_year = st.selectbox("เลือกปี (Year)", _years, index=_years.index(_today_cal.year), key="mc_year")
-    with _col_m:
-        cal_month = st.selectbox(
-            "เลือกเดือน (Month)", range(1, 13), index=_today_cal.month - 1,
-            format_func=lambda x: month_names_th[x - 1], key="mc_month",
-        )
-
-    days_info = market_calendar.month_days(cal_year, cal_month)
-    n_trading = sum(1 for d in days_info if d["status"] == "TRADING")
-    n_closed = sum(1 for d in days_info if d["status"] == "HOLIDAY")
-    n_early = sum(1 for d in days_info if d["status"] == "EARLY_CLOSE")
-    n_weekend = sum(1 for d in days_info if d["status"] == "WEEKEND")
-
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("✅ วันเทรดได้ปกติ", f"{n_trading} วัน", border=True)
-    k2.metric("⛔ วันตลาดปิด (หยุดสหรัฐฯ)", f"{n_closed} วัน", border=True)
-    k3.metric("⚠️ วันปิดเร็ว", f"{n_early} วัน", border=True)
-    k4.metric("🗓️ วันหยุดสุดสัปดาห์", f"{n_weekend} วัน", border=True)
-
-    st.markdown(_market_calendar_grid_html(cal_year, cal_month), unsafe_allow_html=True)
-
-    st.markdown(f"#### 📌 วันที่ไม่ใช่วันเทรดปกติในเดือน {month_names_th[cal_month - 1]} {cal_year}")
-    month_special = [d for d in days_info if d["status"] != "TRADING"]
-    if month_special:
-        st.dataframe(
-            [
-                {
-                    "วันที่": d["date"].strftime("%Y-%m-%d"),
-                    "วัน": d["day_name_th"],
-                    "สถานะ": d["label"],
-                    "รายละเอียด": d["detail"],
-                }
-                for d in month_special
-            ],
-            hide_index=True,
-            column_config={"รายละเอียด": st.column_config.TextColumn(width="large")},
-        )
-    else:
-        st.success("เดือนนี้ทุกวันทำการเปิดปกติ ไม่มีวันหยุดตลาดสหรัฐฯ")
 
 # ==========================================
 # 8. Footer
