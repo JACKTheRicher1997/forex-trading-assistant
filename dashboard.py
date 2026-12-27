@@ -2376,13 +2376,34 @@ with st.sidebar:
             else:
                 st.error("ไม่พบ Token ใดเลย กรุณาตั้งค่า Secrets ก่อน")
 
-    if st.button("📢 ส่งสรุปข่าวแดงสัปดาห์นี้เข้า LINE ทันที", use_container_width=True):
+    if st.button("📢 ส่งสรุปข่าวแดงสัปดาห์นี้เข้า LINE ทันที", use_container_width=True, key="btn_send_weekly_news"):
         with st.spinner("กำลังดึงข่าวและส่งเข้า LINE..."):
             news_items = news_service.fetch_this_week_news(only_high_impact=True)
             msg = news_service.format_weekly_line_message(news_items)
             res = notification_service.send_weekly_news_alert(msg)
             if res:
                 st.success("ส่งสรุปข่าวประจำสัปดาห์เข้า LINE สำเร็จ!")
+            else:
+                st.error("ส่งไม่สำเร็จ")
+
+    if st.button("🏦 ส่งสรุปวันหยุดธนาคารสหรัฐฯ รายเดือนเข้า LINE ทันที", use_container_width=True, key="btn_send_monthly_holiday"):
+        with st.spinner("กำลังสรุปวันหยุดประจำเดือนและส่งเข้า LINE..."):
+            today = datetime.date.today()
+            msg = market_calendar.format_monthly_alert_message(today.year, today.month)
+            res = notification_service.send_monthly_market_holiday_alert(msg)
+            if res:
+                st.success("ส่งสรุปวันหยุดธนาคารสหรัฐฯ รายเดือนเข้า LINE สำเร็จ!")
+            else:
+                st.error("ส่งไม่สำเร็จ")
+
+    if st.button("🗓️ ส่งแจ้งเตือนวันหยุดธนาคารสหรัฐฯ รายสัปดาห์เข้า LINE ทันที", use_container_width=True, key="btn_send_weekly_holiday"):
+        with st.spinner("กำลังสรุปวันหยุดประจำสัปดาห์และส่งเข้า LINE..."):
+            today = datetime.date.today()
+            week_start = today - datetime.timedelta(days=today.weekday())
+            msg = market_calendar.format_weekly_alert_message(week_start)
+            res = notification_service.send_weekly_market_holiday_alert(msg)
+            if res:
+                st.success("ส่งแจ้งเตือนวันหยุดธนาคารสหรัฐฯ รายสัปดาห์เข้า LINE สำเร็จ!")
             else:
                 st.error("ส่งไม่สำเร็จ")
 
