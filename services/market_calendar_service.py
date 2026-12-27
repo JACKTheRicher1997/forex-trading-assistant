@@ -271,7 +271,7 @@ class MarketCalendarService:
         if closed:
             lines.extend(self._format_day_line(d) for d in closed)
         else:
-            lines.append("• ไม่มี (นอกเหนือจากวันหยุดสุดสัปดาห์)")
+            lines.append("• ไม่มี — เดือนนี้ตลาดไม่มีวันหยุด (ปิดเฉพาะเสาร์-อาทิตย์ตามปกติ)")
 
         lines.append("")
         lines.append(f"⚠️ เปิดแต่ปิดเร็ว ({len(early)} วัน):")
@@ -316,7 +316,7 @@ class MarketCalendarService:
         if closed:
             lines.extend(self._format_day_line(d) for d in closed)
         else:
-            lines.append("• ไม่มี (นอกเหนือจากวันหยุดสุดสัปดาห์)")
+            lines.append("• ไม่มี — ตลาดไม่มีวันหยุดในสัปดาห์นี้ (ปิดเฉพาะเสาร์-อาทิตย์ตามปกติ)")
 
         lines.append("")
         lines.append(f"⚠️ เปิดแต่ปิดเร็ว ({len(early)} วัน):")
