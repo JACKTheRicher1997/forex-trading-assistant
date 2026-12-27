@@ -2230,8 +2230,8 @@ def _market_calendar_grid_html(year: int, month: int) -> str:
     ]
     legend_html = "".join(
         f'<span style="display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0;'
-        f'font-size:0.9rem;color:#cbd5e1;">'
-        f'<span style="width:14px;height:14px;border-radius:4px;background:{bg};'
+        f'font-size:1rem;color:#cbd5e1;">'
+        f'<span style="width:16px;height:16px;border-radius:4px;background:{bg};'
         f'border:1px solid {color};display:inline-block;"></span>{txt}</span>'
         for color, bg, txt in legend
     )
@@ -2241,17 +2241,18 @@ def _market_calendar_grid_html(year: int, month: int) -> str:
         ".mc-wrap{background:rgba(15,23,42,0.9);border:1px solid rgba(255,255,255,0.08);"
         "border-radius:14px;padding:16px 18px;margin:12px 0 8px 0;}"
         ".mc-head{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:6px;}"
-        ".mc-head div{text-align:center;color:#94a3b8;font-weight:700;font-size:0.9rem;padding:4px 0;}"
+        ".mc-head div{text-align:center;color:#cbd5e1;font-weight:700;font-size:1.05rem;padding:4px 0;}"
         ".mc-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;}"
-        ".mc-cell{min-height:86px;border-radius:8px;padding:6px 8px;display:flex;"
+        ".mc-cell{min-height:110px;border-radius:8px;padding:8px 10px;display:flex;"
         "flex-direction:column;justify-content:space-between;}"
         ".mc-empty{background:transparent;border:1px dashed rgba(255,255,255,0.05)!important;}"
-        ".mc-num{font-size:1.15rem;font-weight:800;line-height:1.1;}"
-        ".mc-tag{font-size:0.75rem;font-weight:700;line-height:1.2;}"
-        ".mc-name{font-size:0.68rem;font-weight:600;line-height:1.2;margin-top:2px;overflow-wrap:anywhere;}"
-        ".mc-today{font-size:0.7rem;color:#f8fafc;font-weight:800;}"
-        "@media(max-width:768px){.mc-cell{min-height:70px;padding:4px;}"
-        ".mc-tag{font-size:0.65rem;}.mc-name{font-size:0.58rem;}.mc-num{font-size:0.95rem;}}"
+        ".mc-num{font-size:1.5rem;font-weight:800;line-height:1.1;}"
+        ".mc-tag{font-size:0.98rem;font-weight:700;line-height:1.25;}"
+        ".mc-name{font-size:0.9rem;font-weight:600;line-height:1.25;margin-top:3px;overflow-wrap:anywhere;}"
+        ".mc-today{font-size:0.85rem;color:#f8fafc;font-weight:800;}"
+        "@media(max-width:768px){.mc-cell{min-height:90px;padding:6px;}"
+        ".mc-head div{font-size:0.88rem;}.mc-tag{font-size:0.82rem;}"
+        ".mc-name{font-size:0.74rem;}.mc-num{font-size:1.2rem;}}"
         "</style>"
         f'<div class="mc-head">{thead}</div>'
         f'<div class="mc-grid">{cells}</div>'
