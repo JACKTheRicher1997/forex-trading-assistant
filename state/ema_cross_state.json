@@ -86,13 +86,81 @@
         {
           "candle_time": "2026-12-27T00:35:00+00:00",
           "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T00:40:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T00:50:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T00:55:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T03:50:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T03:55:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T04:10:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T04:15:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T04:25:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T04:35:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T04:45:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T04:55:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T05:05:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T06:35:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T06:40:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T06:50:00+00:00",
+          "signal": "CROSS_DOWN"
+        },
+        {
+          "candle_time": "2026-12-27T07:05:00+00:00",
+          "signal": "CROSS_UP"
+        },
+        {
+          "candle_time": "2026-12-27T07:10:00+00:00",
+          "signal": "CROSS_DOWN"
         }
       ],
       "last_cross": {
-        "candle_time": "2026-12-27T00:35:00+00:00",
+        "candle_time": "2026-12-27T07:10:00+00:00",
         "signal": "CROSS_DOWN"
       },
-      "updated_at": "2026-12-27T01:22:15.021333+00:00"
+      "updated_at": "2026-12-27T07:27:54.268941+00:00"
     }
   }
 }
