@@ -2,10 +2,9 @@
 Trading Assistant & Alert System - Web Dashboard
 สร้างด้วย Streamlit และ Plotly ในธีม Dark Mode ที่ทันสมัย สวยงาม อ่านง่าย และ Responsive
 ประกอบด้วย:
-1. กราฟราคา Candlestick แบบ Interactive พร้อมโครงสร้างราคา ZigZag, Fib และ VWAP
-2. ระบบรวบรวมข่าวแดงจาก ForexFactory: สรุปรายสัปดาห์, Day Selector, และ Monthly Calendar View
-3. ปฏิทินวันเทรดและวันหยุดธนาคาร/ตลาดสหรัฐอเมริกา
-4. แผงควบคุมระบบแจ้งเตือน LINE แบบเรียลไทม์
+1. ระบบรวบรวมข่าวแดงจาก ForexFactory: สรุปรายสัปดาห์, Day Selector, และ Monthly Calendar View
+2. ปฏิทินวันเทรดและวันหยุดธนาคาร/ตลาดสหรัฐอเมริกา
+3. แผงควบคุมระบบแจ้งเตือน LINE แบบเรียลไทม์
 """
 
 import datetime
@@ -14,8 +13,6 @@ import html
 import json
 from pathlib import Path
 from typing import Optional
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
 
 from config import config
@@ -2403,225 +2400,7 @@ if df_price is None:
     st.warning(
         "⚠️ ไม่สามารถดึงข้อมูลราคาได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตหรือลองใหม่ภายหลัง"
     )
-# ==========================================
-# 5. Interactive Candlestick Chart
-# ==========================================
-if df_price is not None and len(df_price) > 0:
-    with st.expander("📈 ดูกราฟแท่งเทียน Candlestick แบบละเอียด", expanded=False):
-        df_plot = df_price.tail(120)
-
-        fig_chart = make_subplots(
-            rows=2,
-            cols=1,
-            shared_xaxes=True,
-            vertical_spacing=0.04,
-            row_heights=[0.8, 0.2],
-        )
-
-        # แท่งเทียน Candlestick
-        fig_chart.add_trace(
-            go.Candlestick(
-                x=df_plot["time"],
-                open=df_plot["open"],
-                high=df_plot["high"],
-                low=df_plot["low"],
-                close=df_plot["close"],
-                name="Price",
-                increasing_line_color="#10b981",
-                decreasing_line_color="#ef4444",
-            ),
-            row=1,
-            col=1,
-        )
-
-        # เส้นแนวรับ/แนวต้านอัตโนมัติ (SR) ซ้อนบนกราฟ
-        sr_info = compute_support_resistance(df_price)
-        atr_value = compute_atr(df_price)
-        atr_base_value = compute_atr(df_price, 100) if len(df_price) > 100 else None
-        _lo = float(df_plot["low"].min()) * 0.995
-        _hi = float(df_plot["high"].max()) * 1.005
-        for lv in sr_info["levels"]:
-            if not (_lo <= lv["price"] <= _hi):
-                continue
-            _c = "#f87171" if lv["side"] == "R" else "#34d399"
-            if lv["kind"] == "Pivot":
-                _c = "#fbbf24"
-            _dash = "dash" if lv["kind"] == "Round" else "dot"
-            fig_chart.add_shape(
-                type="line",
-                x0=df_plot["time"].iloc[0],
-                x1=df_plot["time"].iloc[-1],
-                y0=lv["price"],
-                y1=lv["price"],
-                line=dict(color=_c, width=1, dash=_dash),
-                row=1,
-                col=1,
-            )
-            fig_chart.add_annotation(
-                x=df_plot["time"].iloc[0],
-                y=lv["price"],
-                text=lv["label"],
-                showarrow=False,
-                xanchor="left",
-                xshift=2,
-                font=dict(size=10, color=_c),
-                row=1,
-                col=1,
-            )
-
-        # เส้น ZigZag (Depth 12 / Deviation 5 / Backstep 3) — เชื่อมจุดสวิงไฮ/สวิงโล
-        try:
-            _zz_calc = getattr(indicator_service, "compute_zigzag", None)
-            if _zz_calc is None:
-                zigzag_data = None
-            else:
-                zigzag_data = _zz_calc(
-                    df_price,
-                    12,
-                    5,
-                    3,
-                    point=_instrument_spec(selected_symbol).get("pip", 0.0),
-                )
-            _zz_pts = [
-                p
-                for p in (zigzag_data or {}).get("points", [])
-                if p.get("time") is not None and p["time"] >= df_plot["time"].iloc[0]
-            ]
-            if len(_zz_pts) >= 2:
-                fig_chart.add_trace(
-                    go.Scatter(
-                        x=[p["time"] for p in _zz_pts],
-                        y=[p["price"] for p in _zz_pts],
-                        mode="lines+markers",
-                        line=dict(color="rgba(250,204,21,0.85)", width=1.6),
-                        marker=dict(
-                            size=8,
-                            color=["#ef4444" if p["kind"] == "H" else "#22c55e" for p in _zz_pts],
-                            line=dict(color="#0b0e14", width=1),
-                        ),
-                        name="ZigZag 12,5,3",
-                        hovertext=[
-                            ("Swing High " if p["kind"] == "H" else "Swing Low ")
-                            + f'{p["price"]:,.2f}'
-                            for p in _zz_pts
-                        ],
-                        hoverinfo="text+x",
-                    ),
-                    row=1,
-                    col=1,
-                )
-        except Exception as _zz_err:
-            logger.exception(f"วาดเส้น ZigZag ไม่สำเร็จ: {_zz_err}")
-            try:
-                zigzag_data = locals().get("zigzag_data")
-            except Exception:
-                zigzag_data = None
-
-        # 🎯 จุดกลับตัวตามเทรน: Fib retracement + VWAP + แท่งกลับตัว (Pin Bar/Engulfing)
-        try:
-            _rev_ms = compute_market_structure(df_price)
-            rev_data = _compute_reversal_setup(
-                df_price,
-                zigzag_data,
-                _rev_ms,
-                float(df_price["close"].iloc[-1]),
-                atr_value,
-            )
-            st.session_state["rev_setup_data"] = rev_data
-            st.session_state["rev_setup_key"] = (selected_symbol, selected_tf)
-            _fib_r = rev_data.get("fib") if isinstance(rev_data, dict) else None
-            if _fib_r:
-                fig_chart.add_hrect(
-                    y0=_fib_r["zone_low"],
-                    y1=_fib_r["zone_high"],
-                    fillcolor="rgba(250,204,21,0.07)",
-                    line_width=0,
-                    annotation_text="🎯 โซนย่อ Fib 0.5–0.618",
-                    annotation_position="top left",
-                    annotation_font_size=10,
-                    annotation_font_color="#fde047",
-                    row=1,
-                    col=1,
-                )
-                for _r in (0.382, 0.5, 0.618, 0.786):
-                    _lv = _fib_r.get("levels", {}).get(_r)
-                    if _lv is None:
-                        continue
-                    fig_chart.add_hline(
-                        y=_lv,
-                        line_dash="dash",
-                        line_width=1.0,
-                        line_color="rgba(56,189,248,0.55)",
-                        row=1,
-                        col=1,
-                        annotation_text=f"{_r*100:.0f}%",
-                        annotation_position="right",
-                        annotation_font_size=9,
-                        annotation_font_color="rgba(56,189,248,0.75)",
-                    )
-            _vw = rev_data.get("vwap") if isinstance(rev_data, dict) else None
-            if _vw is not None:
-                fig_chart.add_hline(
-                    y=_vw,
-                    line_dash="solid",
-                    line_width=1.2,
-                    line_color="rgba(217,70,239,0.85)",
-                    row=1,
-                    col=1,
-                    annotation_text=f"VWAP {_vw:,.2f}",
-                    annotation_position="top right",
-                    annotation_font_size=9,
-                    annotation_font_color="rgba(217,70,239,0.9)",
-                )
-            if isinstance(rev_data, dict) and rev_data.get("last_pattern"):
-                _p = rev_data["last_pattern"]
-                if _p and _p.get("time") is not None and _p["time"] >= df_plot["time"].iloc[0]:
-                    fig_chart.add_trace(
-                        go.Scatter(
-                            x=[_p["time"]],
-                            y=[_p["price"]],
-                            mode="markers",
-                            marker=dict(
-                                symbol="triangle-up" if _p.get("side") == "BUY" else "triangle-down",
-                                size=13,
-                                color="#22c55e" if _p.get("side") == "BUY" else "#ef4444",
-                                line=dict(color="#0b0e14", width=1),
-                            ),
-                            name="แท่งกลับตัว",
-                            text=[_p.get("kind", "")],
-                            textposition="top center",
-                            hoverinfo="text+x",
-                        ),
-                        row=1,
-                        col=1,
-                    )
-        except Exception as _rev_err:
-            logger.warning(f"วาด Fib/VWAP/แท่งกลับตัวไม่สำเร็จ: {_rev_err}")
-
-        # ปริมาณ Volume ด้านล่าง
-        fig_chart.add_trace(
-            go.Bar(
-                x=df_plot["time"],
-                y=df_plot["tick_volume"],
-                marker_color="rgba(148, 163, 184, 0.4)",
-                name="Tick Volume",
-            ),
-            row=2,
-            col=1,
-        )
-
-        fig_chart.update_layout(
-            autosize=True,
-            template="plotly_dark",
-            height=500,
-            margin=dict(l=10, r=10, t=10, b=10),
-            paper_bgcolor="#0b0e14",
-            plot_bgcolor="rgba(15, 23, 42, 0.5)",
-            xaxis_rangeslider_visible=False,
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        )
-        st.plotly_chart(fig_chart, use_container_width=True)
-
+sr_info = compute_support_resistance(df_price) if df_price is not None and len(df_price) > 0 else None
 st.markdown("---")
 
 # ==========================================
