@@ -2361,7 +2361,7 @@ with st.sidebar:
                     _status_ok = notifier.send_via_messaging_api(
                         "🔔 [Test Alert] ทดสอบการเชื่อมต่อระบบแจ้งเตือน\n"
                         "ระบบผู้ช่วยเทรด Forex (Trading Assistant & Alert System)\n"
-                        "สถานะ: ระบบทำงานปกติ พร้อมส่งสัญญาณ Live Cross และข่าวเศรษฐกิจครับ 🚀"
+                        "สถานะ: ระบบทำงานปกติ พร้อมส่งข่าวเศรษฐกิจและการแจ้งเตือนราคาครับ 🚀"
                     )
                 except Exception as e:
                     last_error = repr(e)

@@ -1,7 +1,6 @@
 """
 Scheduler Service Module
 จัดการตารางเวลาการส่งสรุปข่าวแดงทุกเช้าวันจันทร์
-และรอบการตรวจสอบสัญญาณ Live EMA Cross อย่างต่อเนื่อง
 """
 
 import time
@@ -14,40 +13,22 @@ from config import config
 
 logger = get_logger("SchedulerService")
 
-# กันการเรียกราคา Yahoo Finance ตอนแท่งยังไม่เปลี่ยนค่า:
-# EMA Cross จะเปลี่ยนสถานะได้ก็ต่อเมื่อแท่งเทียนปิดเท่านั้น การ poll ถี่กว่าไม่มีประโยชน์
-# จึงให้ตรวจ EMA ตรงจังหวะที่แท่ง M5 ปิดพอดี (+ เผื่อ 10 วิ ให้ Yahoo อัปเดตข้อมูล)
-M5_CLOSE_BUFFER_SECONDS = 10
-
-
-def _seconds_until_next_m5_close() -> int:
-    """จำนวนวินาทีที่เหลือจนกว่าแท่ง M5 ถัดไปจะปิด (เผื่อ +10 วิ ให้ Yahoo อัปเดตก่อน)"""
-    now = datetime.now()
-    elapsed = (now.minute % 5) * 60 + now.second
-    return max(15, 300 - elapsed + M5_CLOSE_BUFFER_SECONDS)
-
 
 class AlertScheduler:
     """
     คลาสควบคุมตารางเวลา (Scheduler) ตามหลัก OOP
     - ส่งสรุปข่าวแดงทุกเช้าวันจันทร์
-    - วนลูปตรวจสอบ Live EMA Cross ตามรอบเวลาที่กำหนด
     """
 
     def __init__(
         self,
         news_job_callback: Callable[[], None],
-        ema_check_callback: Callable[[], None],
         london_alert_callback: Optional[Callable[[], None]] = None,
         release_alert_callback: Optional[Callable[[], None]] = None,
-        check_interval_seconds: Optional[int] = None,
     ):
         self.news_job_callback = news_job_callback
-        self.ema_check_callback = ema_check_callback
         self.london_alert_callback = london_alert_callback
         self.release_alert_callback = release_alert_callback
-        self.check_interval_seconds = check_interval_seconds or config.poll_interval_seconds
-        self._last_ema_check_time = 0.0
         self._is_running = False
         self._thread: Optional[threading.Thread] = None
 
@@ -117,24 +98,10 @@ class AlertScheduler:
         logger.info("🚀 Scheduler เริ่มทำงานใน Background Thread เรียบร้อยแล้ว")
 
     def _run_loop(self) -> None:
-        """ลูปหลักในการรัน Schedule และตรวจสอบ EMA Cross"""
-        last_ema_check = 0.0
-
+        """ลูปหลักในการรัน Schedule"""
         while self._is_running:
             try:
-                now = time.time()
-
-                # 1. ตรวจสอบตาราง schedule (สรุปข่าววันจันทร์)
                 schedule.run_pending()
-
-                # 2. ตรวจสอบ EMA Live Cross ทุกๆ check_interval_seconds วินาที
-                if now - last_ema_check >= self.check_interval_seconds:
-                    try:
-                        self.ema_check_callback()
-                    except Exception as e:
-                        logger.error(f"ข้อผิดพลาดขณะตรวจสอบ EMA Cross: {e}")
-                    last_ema_check = now
-
                 time.sleep(1)
             except Exception as e:
                 logger.error(f"ข้อผิดพลาดที่ไม่คาดคิดใน Scheduler Loop: {e}")

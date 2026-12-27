@@ -281,11 +281,6 @@ class NotificationService:
         logger.info("🔔 กำลังส่งการแจ้งเตือนสรุปข่าวแดงประจำสัปดาห์...")
         return self.notifier.send(formatted_message)
 
-    def send_live_ema_cross_alert(self, signal_message: str) -> bool:
-        """ส่งการแจ้งเตือน Live EMA Cross ทันที"""
-        logger.info("🔔 กำลังส่งการแจ้งเตือน Live EMA Cross...")
-        return self.notifier.send(signal_message)
-
     def send_price_alert(self, alert_message: str) -> bool:
         """ส่งการแจ้งเตือนราคาที่ผู้ใช้ตั้งไว้ (แตะราคาเป้าหมาย)"""
         logger.info("🔔 กำลังส่งการแจ้งเตือนราคาเป้าหมาย...")
@@ -324,7 +319,7 @@ class NotificationService:
         test_msg = (
             "🔔 [Test Alert] ทดสอบการเชื่อมต่อระบบแจ้งเตือน\n"
             "ระบบผู้ช่วยเทรด Forex (Trading Assistant & Alert System)\n"
-            "สถานะ: ระบบทำงานปกติ พร้อมส่งสัญญาณ Live Cross และข่าวเศรษฐกิจครับ 🚀"
+            "สถานะ: ระบบทำงานปกติ พร้อมส่งข่าวเศรษฐกิจและการแจ้งเตือนราคาครับ 🚀"
         )
         return self.notifier.send(test_msg)
 

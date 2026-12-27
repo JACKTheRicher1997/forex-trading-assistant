@@ -21,7 +21,7 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 from logger import get_logger, AppLogger
 from config import config
 from services.price_service import PriceService, create_price_service
-from services.indicator_service import IndicatorService, CrossSignal
+from services.indicator_service import IndicatorService
 from services.news_service import ForexFactoryNewsService
 from services.notifier import NotificationService
 from services.scheduler_service import AlertScheduler
@@ -51,7 +51,6 @@ class TradingAssistant:
         # 2. ตัวควบคุม Scheduler
         self.scheduler = AlertScheduler(
             news_job_callback=self.broadcast_weekly_news_alert,
-            ema_check_callback=self.check_live_ema_cross,
             london_alert_callback=self.broadcast_london_session_warning,
             release_alert_callback=self.check_news_release_alerts,
         )
@@ -81,56 +80,6 @@ class TradingAssistant:
             logger.error(f"⚠️ เกิดข้อผิดพลาดในการดึงข่าวเบื้องต้น: {e}")
 
         return True
-
-    def check_live_ema_cross(self) -> None:
-        """
-        ตรวจสอบการตัดกันของ EMA 50 และ EMA 150 แบบ Live
-        หากเกิดการตัดกันขึ้นหรือลง จะส่งแจ้งเตือนเข้า LINE ทันที (ป้องกันการส่งซ้ำ)
-        """
-        symbol = self.price_service.symbol
-        timeframe = self.price_service.timeframe_str
-
-        # เงื่อนไขพิเศษ: ตรวจจับและแจ้งเตือนเฉพาะ Timeframe 5 นาที (M5) เท่านั้น
-        if timeframe != "M5":
-            return
-
-        # ดึงข้อมูลแท่งเทียนย้อนหลัง (800 แท่ง = ประมาณ 1 สัปดาห์ M5)
-        # ต้องใช้ history เยอะพอให้ EMA50/EMA150 ล็อกเข้ารูปก่อนวิเคราะห์
-        # ถ้าใช้แค่ 300 แท่ง EMA ยังเพี้ยนช่วง warm-up -> นับ Cross ไม่ครบต่างจาก MT5
-        df = self.price_service.get_rates(count=800)
-        if df is None or len(df) == 0:
-            logger.warning(f"ไม่สามารถดึงแท่งเทียนสำหรับ {symbol} ({timeframe}) เพื่อตรวจ EMA Cross ได้")
-            return
-
-        # ตัดแท่งเทียนที่ยังไม่ปิดจริงเท่านั้น (เช็คจากเวลาจริง) — ไม่ใช้การตัดแท่งสุดท้าย
-        # แบบตายตัว (iloc[:-1]) เพราะ poll ถูก align ให้วิ่งตรงแท่ง M5 ปิดพอดี ถ้า Yahoo
-        # ยังไม่ทันเพิ่มแท่งใหม่ แท่งสุดท้ายคือ "แท่งที่เพิ่งปิดซึ่งมี EMA Cross เกิดจริงอยู่"
-        # การตัดแบบตายตัวจะกลืน Cross ครั้งที่ 2 ทิ้งไป -> ตรวจไม่พบ -> ไม่แจ้ง LINE
-        if df is not None and len(df) > 2:
-            last_ts = df["time"].iloc[-1]
-            now_utc = datetime.datetime.now(datetime.timezone.utc)
-            if last_ts.tzinfo is None:
-                last_ts = last_ts.replace(tzinfo=datetime.timezone.utc)
-            else:
-                last_ts = last_ts.astimezone(datetime.timezone.utc)
-            # M5 = 300 วินาที (guard ข้างบนบังคับ M5 ไว้แล้ว)
-            still_forming = (now_utc - last_ts).total_seconds() < 300
-            if still_forming:
-                df = df.iloc[:-1].reset_index(drop=True)
-
-        # คำนวณและวิเคราะห์อินดิเคเตอร์ — ได้ทุก Cross ใหม่ (ไม่ใช่แค่ครั้งล่าสุด)
-        results = self.indicator_service.analyze_live_crosses(df, symbol=symbol, timeframe=timeframe)
-        for result in results:
-            logger.debug(
-                f"[{symbol} {timeframe}] Close: {result.close_price:.2f} | "
-                f"EMA50: {result.ema_fast:.2f} | EMA150: {result.ema_slow:.2f} | "
-                f"Trend: {result.trend.value} | Cross: {result.cross_signal.value}"
-            )
-            # ตรวจสอบว่าเกิดสัญญาณตัดกันใหม่หรือไม่ (ทุกครั้ง — ครบทุก Cross ของวัน)
-            if result.is_new_signal and result.cross_signal != CrossSignal.NONE:
-                message = result.format_line_alert_message()
-                logger.info(f"🔥 ส่งการแจ้งเตือน Live EMA Signal ({result.cross_signal.value}) ไปยัง LINE!")
-                self.notifier.send_live_ema_cross_alert(message)
 
     def broadcast_weekly_news_alert(self) -> None:
         """
@@ -250,9 +199,6 @@ class TradingAssistant:
 
         logger.info("🎯 ระบบ Trading Assistant เริ่มต้นทำงานเต็มรูปแบบแล้ว (กด Ctrl+C เพื่อหยุดการทำงาน)")
 
-        # ทำงานรอบแรกทันที
-        self.check_live_ema_cross()
-
         # Main thread loop
         try:
             while self._is_running:
@@ -277,7 +223,6 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description="Forex Trading Assistant & Alert System")
     parser.add_argument("--test-line", action="store_true", help="ทดสอบส่งข้อความเข้า LINE ทันที")
     parser.add_argument("--send-news-now", action="store_true", help="ดึงและส่งสรุปข่าวแดงประจำสัปดาห์เข้า LINE ทันที")
-    parser.add_argument("--check-ema-now", action="store_true", help="ตรวจสอบสถานะ EMA 50/150 และแสดงผลทันที")
     parser.add_argument("--check-quota", action="store_true", help="ตรวจสอบโควต้าข้อความ LINE API ที่ใช้ไป/เหลือในเดือนนี้")
     return parser.parse_args()
 
@@ -297,14 +242,6 @@ def main():
     if args.send_news_now:
         logger.info("--- โหมดทดสอบส่งสรุปข่าวแดงประจำสัปดาห์ ---")
         assistant.broadcast_weekly_news_alert()
-        return
-
-    # โหมดตรวจ EMA ทันที 1 ครั้ง
-    if args.check_ema_now:
-        logger.info("--- โหมดตรวจสอบ EMA ทันที ---")
-        assistant.initialize()
-        assistant.check_live_ema_cross()
-        assistant.price_service.shutdown()
         return
 
     # โหมดตรวจสอบโควต้าข้อความ LINE API
