@@ -2662,55 +2662,6 @@ with kpi3:
         st.metric("สกุลเงินที่ได้รับผลกระทบสูงสุด", "-")
 
 if df_price is not None and len(df_price) > 0:
-    # 📊 RSI(14) + Divergence — ตัวช่วยยืนยันที่สอง
-    _atrv = locals().get("atr_value") if "atr_value" in locals() else None
-    _df_now = df_price
-    if _df_now is not None and len(_df_now) > 0:
-        try:
-            _rsi_data = indicator_service.compute_rsi_divergence(_df_now, 14)
-            st.markdown(_rsi_html(_rsi_data, selected_tf), unsafe_allow_html=True)
-        except Exception as _e:
-            logger.warning(f"แผง RSI แสดงไม่ได้: {_e}")
-        try:
-            _ms = compute_market_structure(_df_now)
-        except Exception as _e:
-            logger.warning(f"คำนวณโครงสร้างราคาไม่ได้: {_e}")
-            _ms = None
-        # 🧩 ZigZag 12,5,3 + แผนย่อเข้าตามเทรน — ใช้สวิงไฮ/โลจริงยืนยันจุดเข้า
-        try:
-            _zz_calc = getattr(indicator_service, "compute_zigzag", None)
-            _zz = locals().get("zigzag_data") or (
-                _zz_calc(_df_now, 12, 5, 3, point=_instrument_spec(selected_symbol).get("pip", 0.0))
-                if _zz_calc is not None else None
-            )
-            _ms_zz = locals().get("_ms") or compute_market_structure(_df_now)
-            st.markdown(
-                _zigzag_panel_html(_zz, _ms_zz, _atrv, selected_tf),
-                unsafe_allow_html=True,
-            )
-        except Exception as _e:
-            logger.warning(f"แผง ZigZag แสดงไม่ได้: {_e}")
-        # 🎯 จุดกลับตัวตามเทรน — Fib + OBV Divergence + แท่งกลับตัว + MACD + VWAP
-        try:
-            _rev_key = st.session_state.get("rev_setup_key")
-            _rev = (
-                st.session_state.get("rev_setup_data")
-                if _rev_key == (selected_symbol, selected_tf)
-                else None
-            )
-            if not _rev:
-                _rev = _compute_reversal_setup(_df_now, _zz, _ms_zz, None, _atrv)
-            if _rev:
-                st.markdown(_reversal_panel_html(_rev, selected_tf), unsafe_allow_html=True)
-        except Exception as _e:
-            logger.warning(f"แผงจุดกลับตัวตามเทรนแสดงไม่ได้: {_e}")
-
-    # 🌡️ เกจวัดความผันผวน (ATR ปัจจุบัน vs เฉลี่ยระยะยาว) — แสดงเสมอเมื่อมีข้อมูล
-    if _atrv:
-        _atr_base = locals().get("atr_base_value") if "atr_base_value" in locals() else None
-        _vol = compute_volatility(_atrv, _atr_base)
-        st.markdown(_volatility_html(_atrv, _atr_base, _vol), unsafe_allow_html=True)
-
     # 💵 แผงดอลลาร์ (DXY) — ตัวขับเคลื่อนทองคำ/คู่เงินฝั่ง USD
     try:
         _dxy = compute_dxy_view(
