@@ -1,0 +1,58 @@
+name: Market Holiday LINE Alert
+
+on:
+  schedule:
+    # 08:00 น. เวลาไทย (01:00 UTC) วันที่ 1 ของทุกเดือน -> สรุปวันหยุดประจำเดือน
+    - cron: "0 1 1 * *"
+    # 06:35 น. เวลาไทย (23:35 UTC วันอาทิตย์) ทุกสัปดาห์ -> แจ้งวันหยุดประจำสัปดาห์
+    - cron: "35 23 * * 0"
+  workflow_dispatch:
+
+jobs:
+  monthly-holiday-alert:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 1 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: "Asia/Bangkok"
+      LINE_NOTIFY_TOKEN: ${{ secrets.LINE_NOTIFY_TOKEN }}
+      LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+      LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Send monthly market holiday summary
+        run: python main.py --send-holiday-month-now
+
+  weekly-holiday-alert:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '35 23 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: "Asia/Bangkok"
+      LINE_NOTIFY_TOKEN: ${{ secrets.LINE_NOTIFY_TOKEN }}
+      LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+      LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Send weekly market holiday alert
+        run: python main.py --send-holiday-week-now

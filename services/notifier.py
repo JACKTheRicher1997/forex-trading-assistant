@@ -281,6 +281,16 @@ class NotificationService:
         logger.info("🔔 กำลังส่งการแจ้งเตือนสรุปข่าวแดงประจำสัปดาห์...")
         return self.notifier.send(formatted_message)
 
+    def send_monthly_market_holiday_alert(self, message: str) -> bool:
+        """ส่งสรุปวันหยุดตลาดสหรัฐฯ ประจำเดือน (วันที่ 1 ของทุกเดือน)"""
+        logger.info("🔔 กำลังส่งสรุปวันหยุดตลาดสหรัฐฯ ประจำเดือน...")
+        return self.notifier.send(message)
+
+    def send_weekly_market_holiday_alert(self, message: str) -> bool:
+        """ส่งแจ้งเตือนวันหยุดตลาดสหรัฐฯ ประจำสัปดาห์"""
+        logger.info("🔔 กำลังส่งแจ้งเตือนวันหยุดตลาดสหรัฐฯ ประจำสัปดาห์...")
+        return self.notifier.send(message)
+
     def send_price_alert(self, alert_message: str) -> bool:
         """ส่งการแจ้งเตือนราคาที่ผู้ใช้ตั้งไว้ (แตะราคาเป้าหมาย)"""
         logger.info("🔔 กำลังส่งการแจ้งเตือนราคาเป้าหมาย...")

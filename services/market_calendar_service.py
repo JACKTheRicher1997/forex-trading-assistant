@@ -33,6 +33,11 @@ _DAY_NAMES_TH = (
     "วันศุกร์", "วันเสาร์", "วันอาทิตย์",
 )
 
+_MONTH_NAMES_TH = (
+    "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+    "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+)
+
 
 def _easter_sunday(year: int) -> datetime.date:
     """คำนวณวันอีสเตอร์ (Anonymous Gregorian algorithm) ใช้หา Good Friday"""
@@ -242,3 +247,92 @@ class MarketCalendarService:
                 return day
             day += datetime.timedelta(days=1)
         return None
+
+    def _format_day_line(self, info: Dict) -> str:
+        d = info["date"]
+        date_text = f"{info['day_name_th']}ที่ {d.day} {_MONTH_NAMES_TH[d.month - 1]} {d.year}"
+        holiday = info.get("holiday")
+        if holiday is not None:
+            return f"• {date_text} — {holiday.name_th}"
+        return f"• {date_text}"
+
+    def format_monthly_alert_message(self, year: int, month: int) -> str:
+        """สรุปวันที่ตลาด/ธนาคารสหรัฐฯ ปิดในเดือนที่ระบุ สำหรับส่งแจ้งเตือน LINE วันที่ 1 ของทุกเดือน"""
+        days = self.month_days(year, month)
+        closed = [d for d in days if d["status"] == "HOLIDAY"]
+        early = [d for d in days if d["status"] == "EARLY_CLOSE"]
+        bank_only = [d for d in days if d["status"] == "BANK_HOLIDAY"]
+        trading = [d for d in days if d["status"] == "TRADING"]
+        weekend = [d for d in days if d["status"] == "WEEKEND"]
+
+        lines = [f"🏦 [สรุปวันหยุดตลาดสหรัฐฯ ประจำเดือน {_MONTH_NAMES_TH[month - 1]} {year}]", ""]
+
+        lines.append(f"⛔ ตลาดปิด / เทรด XAUUSD ไม่ได้ ({len(closed)} วัน):")
+        if closed:
+            lines.extend(self._format_day_line(d) for d in closed)
+        else:
+            lines.append("• ไม่มี (นอกเหนือจากวันหยุดสุดสัปดาห์)")
+
+        lines.append("")
+        lines.append(f"⚠️ เปิดแต่ปิดเร็ว ({len(early)} วัน):")
+        if early:
+            lines.extend(self._format_day_line(d) for d in early)
+        else:
+            lines.append("• ไม่มี")
+
+        lines.append("")
+        lines.append(f"ℹ️ ธนาคารปิดแต่ตลาดเปิดปกติ ({len(bank_only)} วัน):")
+        if bank_only:
+            lines.extend(self._format_day_line(d) for d in bank_only)
+        else:
+            lines.append("• ไม่มี")
+
+        lines.append("")
+        lines.append(
+            f"🗓️ วันเทรดปกติ {len(trading)} วัน | วันหยุดสุดสัปดาห์ {len(weekend)} วัน"
+        )
+        lines.append("💡 อิงปฏิทิน NYSE / COMEX และธนาคารสหรัฐฯ กรุณาตรวจสอบก่อนเข้าเทรดช่วงวันหยุดครับ")
+        return "\n".join(lines)
+
+    def format_weekly_alert_message(self, start: datetime.date) -> str:
+        """สรุปวันที่ตลาด/ธนาคารสหรัฐฯ ปิดในช่วง 7 วันนับจาก start สำหรับแจ้งเตือนรายสัปดาห์"""
+        days = [self.get_day_status(start + datetime.timedelta(days=i)) for i in range(7)]
+        end = days[-1]["date"]
+        closed = [d for d in days if d["status"] == "HOLIDAY"]
+        early = [d for d in days if d["status"] == "EARLY_CLOSE"]
+        bank_only = [d for d in days if d["status"] == "BANK_HOLIDAY"]
+        weekend = [d for d in days if d["status"] == "WEEKEND"]
+
+        range_text = (
+            f"{start.day} {_MONTH_NAMES_TH[start.month - 1]} {start.year} "
+            f"→ {end.day} {_MONTH_NAMES_TH[end.month - 1]} {end.year}"
+        )
+        lines = [
+            "🏦 [แจ้งเตือนวันหยุดตลาดสหรัฐฯ ประจำสัปดาห์]",
+            f"📅 ช่วง {range_text}",
+            "",
+            f"⛔ ตลาดปิด / เทรด XAUUSD ไม่ได้ ({len(closed)} วัน):",
+        ]
+        if closed:
+            lines.extend(self._format_day_line(d) for d in closed)
+        else:
+            lines.append("• ไม่มี (นอกเหนือจากวันหยุดสุดสัปดาห์)")
+
+        lines.append("")
+        lines.append(f"⚠️ เปิดแต่ปิดเร็ว ({len(early)} วัน):")
+        if early:
+            lines.extend(self._format_day_line(d) for d in early)
+        else:
+            lines.append("• ไม่มี")
+
+        lines.append("")
+        lines.append(f"ℹ️ ธนาคารปิดแต่ตลาดเปิดปกติ ({len(bank_only)} วัน):")
+        if bank_only:
+            lines.extend(self._format_day_line(d) for d in bank_only)
+        else:
+            lines.append("• ไม่มี")
+
+        lines.append("")
+        lines.append(f"🗓️ ปิดสุดสัปดาห์ {len(weekend)} วัน (เสาร์-อาทิตย์)")
+        lines.append("💡 วันที่ NYSE / COMEX ปิด ทองคำ XAUUSD จะเทรดไม่ได้ครับ")
+        return "\n".join(lines)

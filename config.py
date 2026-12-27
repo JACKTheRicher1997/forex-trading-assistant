@@ -104,6 +104,10 @@ class NewsConfig:
     # - ส่งเป็น Flex Message ที่ตัวเลขค่าจริงเป็นสีเขียว (ดีกว่าคาด) / แดง (แย่กว่าคาด) / เทา (ปกติ)
     news_release_alert_enabled: bool = field(default_factory=lambda: os.getenv("NEWS_RELEASE_ALERT_ENABLED", "true").lower() == "true")
     news_release_alert_delay_minutes: int = field(default_factory=lambda: int(os.getenv("NEWS_RELEASE_ALERT_DELAY_MINUTES", "5")))
+    holiday_alert_enabled: bool = field(default_factory=lambda: os.getenv("HOLIDAY_ALERT_ENABLED", "true").lower() == "true")
+    monthly_holiday_alert_time: str = field(default_factory=lambda: os.getenv("MONTHLY_HOLIDAY_ALERT_TIME", "08:00"))
+    weekly_holiday_alert_day: str = field(default_factory=lambda: os.getenv("WEEKLY_HOLIDAY_ALERT_DAY", "monday"))
+    weekly_holiday_alert_time: str = field(default_factory=lambda: os.getenv("WEEKLY_HOLIDAY_ALERT_TIME", "06:35"))
 
 
 @dataclass(frozen=True)

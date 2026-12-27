@@ -23,6 +23,7 @@ from config import config
 from services.price_service import PriceService, create_price_service
 from services.indicator_service import IndicatorService
 from services.news_service import ForexFactoryNewsService
+from services.market_calendar_service import MarketCalendarService
 from services.notifier import NotificationService
 from services.scheduler_service import AlertScheduler
 
@@ -40,12 +41,14 @@ class TradingAssistant:
         price_service: Optional[PriceService] = None,
         indicator_service: Optional[IndicatorService] = None,
         news_service: Optional[ForexFactoryNewsService] = None,
+        market_calendar: Optional[MarketCalendarService] = None,
         notifier: Optional[NotificationService] = None,
     ):
         # 1. จัดการ Dependency Injection
         self.price_service = price_service or create_price_service()
         self.indicator_service = indicator_service or IndicatorService()
         self.news_service = news_service or ForexFactoryNewsService()
+        self.market_calendar = market_calendar or MarketCalendarService()
         self.notifier = notifier or NotificationService()
 
         # 2. ตัวควบคุม Scheduler
@@ -53,6 +56,8 @@ class TradingAssistant:
             news_job_callback=self.broadcast_weekly_news_alert,
             london_alert_callback=self.broadcast_london_session_warning,
             release_alert_callback=self.check_news_release_alerts,
+            monthly_holiday_callback=self.broadcast_monthly_market_holiday_alert,
+            weekly_holiday_callback=self.broadcast_weekly_market_holiday_alert,
         )
 
         self._is_running = False
@@ -185,6 +190,19 @@ class TradingAssistant:
         except Exception as e:
             logger.error(f"เกิดข้อผิดพลาดในการตรวจผลข่าวจริง: {e}", exc_info=True)
 
+    def broadcast_monthly_market_holiday_alert(self) -> bool:
+        """สรุปวันที่ตลาด/ธนาคารสหรัฐฯ ปิดในเดือนปัจจุบัน ส่ง LINE วันที่ 1 ของทุกเดือน"""
+        today = datetime.datetime.now().date()
+        message = self.market_calendar.format_monthly_alert_message(today.year, today.month)
+        return self.notifier.send_monthly_market_holiday_alert(message)
+
+    def broadcast_weekly_market_holiday_alert(self) -> bool:
+        """แจ้งเตือนวันที่ตลาด/ธนาคารสหรัฐฯ ปิดในสัปดาห์นี้ ส่ง LINE ทุกสัปดาห์"""
+        today = datetime.datetime.now().date()
+        week_start = today - datetime.timedelta(days=today.weekday())
+        message = self.market_calendar.format_weekly_alert_message(week_start)
+        return self.notifier.send_weekly_market_holiday_alert(message)
+
     def start(self) -> None:
         """เริ่มการทำงานของระบบหลัก"""
         self.initialize()
@@ -223,6 +241,8 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description="Forex Trading Assistant & Alert System")
     parser.add_argument("--test-line", action="store_true", help="ทดสอบส่งข้อความเข้า LINE ทันที")
     parser.add_argument("--send-news-now", action="store_true", help="ดึงและส่งสรุปข่าวแดงประจำสัปดาห์เข้า LINE ทันที")
+    parser.add_argument("--send-holiday-month-now", action="store_true", help="ส่งสรุปวันหยุดตลาดสหรัฐฯ ประจำเดือนนี้เข้า LINE ทันที")
+    parser.add_argument("--send-holiday-week-now", action="store_true", help="ส่งแจ้งเตือนวันหยุดตลาดสหรัฐฯ ประจำสัปดาห์นี้เข้า LINE ทันที")
     parser.add_argument("--check-quota", action="store_true", help="ตรวจสอบโควต้าข้อความ LINE API ที่ใช้ไป/เหลือในเดือนนี้")
     return parser.parse_args()
 
@@ -242,6 +262,18 @@ def main():
     if args.send_news_now:
         logger.info("--- โหมดทดสอบส่งสรุปข่าวแดงประจำสัปดาห์ ---")
         assistant.broadcast_weekly_news_alert()
+        return
+
+    # โหมดทดสอบส่งสรุปวันหยุดประจำเดือนนี้
+    if args.send_holiday_month_now:
+        logger.info("--- โหมดทดสอบส่งสรุปวันหยุดตลาดสหรัฐฯ ประจำเดือนนี้ ---")
+        assistant.broadcast_monthly_market_holiday_alert()
+        return
+
+    # โหมดทดสอบส่งแจ้งเตือนวันหยุดประจำสัปดาห์นี้
+    if args.send_holiday_week_now:
+        logger.info("--- โหมดทดสอบส่งแจ้งเตือนวันหยุดตลาดสหรัฐฯ ประจำสัปดาห์นี้ ---")
+        assistant.broadcast_weekly_market_holiday_alert()
         return
 
     # โหมดตรวจสอบโควต้าข้อความ LINE API
