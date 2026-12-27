@@ -221,7 +221,7 @@ st.markdown(
 # 2. Service Caching & Singletons
 # ==========================================
 @st.cache_resource
-def get_services():
+def get_services(_cache_version: str = "2026-12-27-holiday-alerts"):
     """สร้าง Service Instances แบบ Cached ป้องกันการสร้างซ้ำใน Streamlit Rerun"""
     price_srv = create_price_service()
     ind_srv = IndicatorService()
@@ -2390,7 +2390,7 @@ with st.sidebar:
         with st.spinner("กำลังสรุปวันหยุดประจำเดือนและส่งเข้า LINE..."):
             today = datetime.date.today()
             msg = market_calendar.format_monthly_alert_message(today.year, today.month)
-            res = notification_service.send_monthly_market_holiday_alert(msg)
+            res = NotificationService(notification_service.notifier).send_monthly_market_holiday_alert(msg)
             if res:
                 st.success("ส่งสรุปวันหยุดธนาคารสหรัฐฯ รายเดือนเข้า LINE สำเร็จ!")
             else:
@@ -2401,7 +2401,7 @@ with st.sidebar:
             today = datetime.date.today()
             week_start = today - datetime.timedelta(days=today.weekday())
             msg = market_calendar.format_weekly_alert_message(week_start)
-            res = notification_service.send_weekly_market_holiday_alert(msg)
+            res = NotificationService(notification_service.notifier).send_weekly_market_holiday_alert(msg)
             if res:
                 st.success("ส่งแจ้งเตือนวันหยุดธนาคารสหรัฐฯ รายสัปดาห์เข้า LINE สำเร็จ!")
             else:
