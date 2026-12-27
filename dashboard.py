@@ -2385,11 +2385,47 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
 
+def render_us_holiday_table(cal_year: int) -> None:
+    st.markdown(f"#### 📋 รายการวันหยุดธนาคาร/ตลาดสหรัฐฯ ทั้งหมด ปี {cal_year}")
+    year_rows = []
+    for h in market_calendar.holidays(cal_year):
+        if h.closes_market:
+            status = "⛔ ตลาดปิด (เทรดไม่ได้)"
+        elif h.early_close:
+            status = "⚠️ ปิดเร็ว (Early Close)"
+        else:
+            status = "ℹ️ ธนาคารปิด (ตลาดยังเปิด)"
+        year_rows.append(
+            {
+                "วันที่": h.date.strftime("%Y-%m-%d"),
+                "วัน": h.day_name_th,
+                "ชื่อวันหยุด (ไทย)": h.name_th,
+                "ชื่อวันหยุด (อังกฤษ)": h.name_en,
+                "สถานะตลาดทองคำ": status,
+                "หมายเหตุ": h.note,
+            }
+        )
+    st.dataframe(
+        year_rows,
+        hide_index=True,
+        column_config={
+            "ชื่อวันหยุด (ไทย)": st.column_config.TextColumn(width="medium"),
+            "หมายเหตุ": st.column_config.TextColumn(width="large"),
+        },
+    )
+    st.caption(
+        "*วันหยุดคำนวณตามกฎทางการของ NYSE/COMEX และธนาคารสหรัฐฯ (เลื่อนวันหยุดที่ตรงสุดสัปดาห์อัตโนมัติ) "
+        "บางโบรกเกอร์อาจปิด/เปิดต่างออกไปเล็กน้อยในวันที่ธนาคารปิดแต่ตลาดหุ้นยังเปิด "
+        "ควรตรวจสอบตารางทำการของโบรกเกอร์ก่อนวางออเดอร์"
+    )
+
+
 # ==========================================
 # 4. Main Header & Top Status
 # ==========================================
 st.markdown("# 🚀 Forex Trading Assistant & Live Alert System")
 render_live_clock(selected_symbol)
+render_us_holiday_table(st.session_state.get("mc_year", datetime.date.today().year))
 
 # ดึงข้อมูลราคาจาก Yahoo Finance (ใช้ Cache เพื่อให้โหลดเร็วขึ้นเมื่อกลับมาดูซ้ำ)
 with st.spinner("กำลังดึงข้อมูลแท่งเทียน..."):
@@ -2729,39 +2765,6 @@ with tab_market_calendar:
         )
     else:
         st.success("เดือนนี้ทุกวันทำการเปิดปกติ ไม่มีวันหยุดตลาดสหรัฐฯ")
-
-    st.markdown(f"#### 📋 รายการวันหยุดธนาคาร/ตลาดสหรัฐฯ ทั้งหมด ปี {cal_year}")
-    year_rows = []
-    for h in market_calendar.holidays(cal_year):
-        if h.closes_market:
-            status = "⛔ ตลาดปิด (เทรดไม่ได้)"
-        elif h.early_close:
-            status = "⚠️ ปิดเร็ว (Early Close)"
-        else:
-            status = "ℹ️ ธนาคารปิด (ตลาดยังเปิด)"
-        year_rows.append(
-            {
-                "วันที่": h.date.strftime("%Y-%m-%d"),
-                "วัน": h.day_name_th,
-                "ชื่อวันหยุด (ไทย)": h.name_th,
-                "ชื่อวันหยุด (อังกฤษ)": h.name_en,
-                "สถานะตลาดทองคำ": status,
-                "หมายเหตุ": h.note,
-            }
-        )
-    st.dataframe(
-        year_rows,
-        hide_index=True,
-        column_config={
-            "ชื่อวันหยุด (ไทย)": st.column_config.TextColumn(width="medium"),
-            "หมายเหตุ": st.column_config.TextColumn(width="large"),
-        },
-    )
-    st.caption(
-        "*วันหยุดคำนวณตามกฎทางการของ NYSE/COMEX และธนาคารสหรัฐฯ (เลื่อนวันหยุดที่ตรงสุดสัปดาห์อัตโนมัติ) "
-        "บางโบรกเกอร์อาจปิด/เปิดต่างออกไปเล็กน้อยในวันที่ธนาคารปิดแต่ตลาดหุ้นยังเปิด "
-        "ควรตรวจสอบตารางทำการของโบรกเกอร์ก่อนวางออเดอร์"
-    )
 
 # ==========================================
 # 8. Footer
